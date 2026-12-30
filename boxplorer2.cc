@@ -2531,14 +2531,22 @@ int main(int argc, char **argv) {
 
     fpsCounter.update();
 
-    // Show position and fps in the caption.
-    char caption[2048], controllerStr[256];
-    sprintf(caption, "%s %.2ffps %5lu [%.3lf %.3lf %.3lf] %dms %s",
-            printController(controllerStr, ctl), fpsCounter.get(),
-            (unsigned long)splines_index, camera.pos()[0], camera.pos()[1],
-            camera.pos()[2], fpsCounter.getLastFrameDuration(),
-            pausing ? "(paused)" : "");
-    SDL_SetWindowTitle(window.window(), caption);
+    // Show position and fps in the caption (throttled to ~10 Hz).
+    static Uint32 last_title_ticks = 0;
+    static SDL_Window *last_title_window = NULL;
+    Uint32 now_ticks = fpsCounter.lastFrameTime;
+    if (window.window() != last_title_window ||
+        now_ticks - last_title_ticks >= 100) {
+      last_title_ticks = now_ticks;
+      last_title_window = window.window();
+      char caption[2048], controllerStr[256];
+      sprintf(caption, "%s %.2ffps %5lu [%.3lf %.3lf %.3lf] %dms %s",
+              printController(controllerStr, ctl), fpsCounter.get(),
+              (unsigned long)splines_index, camera.pos()[0], camera.pos()[1],
+              camera.pos()[2], fpsCounter.getLastFrameDuration(),
+              pausing ? "(paused)" : "");
+      SDL_SetWindowTitle(window.window(), caption);
+    }
 
     // Process UI events.
     SDL_Event event;
