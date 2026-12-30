@@ -40,14 +40,20 @@ public:
   cout_logger(__FILE__, __LINE__, __func__, fmt, ##__VA_ARGS__)
 
 #define CHECK_STATUS(f, v)                                                     \
-  {                                                                            \
+  do {                                                                         \
     GLenum __s;                                                                \
     if ((__s = (f)) != (v)) {                                                  \
       DEBUG("%s() : %04x", #f, __s);                                           \
     }                                                                          \
-  }
+  } while (0)
 
+#if defined(_DEBUG)
 #define CHECK_ERROR CHECK_STATUS(glGetError(), GL_NO_ERROR)
+#else
+#define CHECK_ERROR                                                            \
+  do {                                                                         \
+  } while (0)
+#endif
 
 #define CHECK_FRAMEBUFFER                                                      \
   CHECK_STATUS(glCheckFramebufferStatus(GL_FRAMEBUFFER),                       \
