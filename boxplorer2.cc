@@ -217,6 +217,9 @@ void clearGlContext() {
   glDeleteFramebuffers(ARRAYSIZE(render.mainFbo), render.mainFbo);
   glDeleteTextures(ARRAYSIZE(render.mainDepth), render.mainDepth);
   glDeleteTextures(ARRAYSIZE(render.mainTex), render.mainTex);
+  memset(render.mainFbo, 0, sizeof(render.mainFbo));
+  memset(render.mainDepth, 0, sizeof(render.mainDepth));
+  memset(render.mainTex, 0, sizeof(render.mainTex));
 
   glDeleteFramebuffers(ARRAYSIZE(render.blurFbo), render.blurFbo);
   glDeleteTextures(ARRAYSIZE(render.blurTex), render.blurTex);
@@ -971,20 +974,23 @@ bool initGraphics(bool fullscreenToggle, int w, int h, bool hideMouse) {
 
   if (config.enable_dof || config.backbuffer) {
     // Set up fbos for multipass rendering.
+    // Only allocate the second ping-pong buffer when backbuffer accumulation
+    // is enabled.
+    const GLsizei nfbo = config.backbuffer ? NFBO : 1;
 
     // Create depth buffer(s)
-    glGenTextures(ARRAYSIZE(render.mainDepth), render.mainDepth);
+    glGenTextures(nfbo, render.mainDepth);
 
     // Create textures to render to
-    glGenTextures(ARRAYSIZE(render.mainTex), render.mainTex);
+    glGenTextures(nfbo, render.mainTex);
 
     // Create framebuffers
-    glGenFramebuffers(ARRAYSIZE(render.mainFbo), render.mainFbo);
+    glGenFramebuffers(nfbo, render.mainFbo);
 
     GLint clamp = config.backbuffer ? GL_REPEAT : GL_CLAMP_TO_EDGE;
     GLint minfilter = config.backbuffer ? GL_NEAREST : GL_LINEAR;
 
-    for (size_t i = 0; i < ARRAYSIZE(render.mainFbo); ++i) {
+    for (GLsizei i = 0; i < nfbo; ++i) {
       // Initialize depth texture
       glActiveTexture(GL_TEXTURE0);
       glBindTexture(GL_TEXTURE_2D, render.mainDepth[i]);
@@ -1009,13 +1015,18 @@ bool initGraphics(bool fullscreenToggle, int w, int h, bool hideMouse) {
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minfilter);
 
       // 32F gives best fidelity for the pathtracer and radiance shaders that
-      // use accumulation.
+      // use accumulation (backbuffer); otherwise 16F halves VRAM & bandwidth.
 #if defined(GL_RGBA32F)
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, config.width, config.height, 0,
-                   GL_BGRA, GL_FLOAT, NULL);
+      if (config.backbuffer) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, config.width, config.height,
+                     0, GL_BGRA, GL_FLOAT, NULL);
+      } else {
+        glTexImage2D(GL_TEXTURE_2D, 0, xGL_RGBA32F, config.width, config.height,
+                     0, GL_BGRA, xGL_FLOAT, NULL);
+      }
 #else
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, config.width, config.height, 0,
-                   GL_BGRA, GL_FLOAT, NULL);
+      glTexImage2D(GL_TEXTURE_2D, 0, xGL_RGBA32F, config.width, config.height,
+                   0, GL_BGRA, xGL_FLOAT, NULL);
 #endif
 
       CHECK_ERROR;
@@ -2096,8 +2107,10 @@ int main(int argc, char **argv) {
 
       glUniform1i(glGetUniformLocation(program, "frameno"), frameno);
 
+      const int curFbo = config.backbuffer ? (frameno & 1) : 0;
+
       if (multiPass) {
-        glBindFramebuffer(GL_FRAMEBUFFER, render.mainFbo[frameno & 1]);
+        glBindFramebuffer(GL_FRAMEBUFFER, render.mainFbo[curFbo]);
       }
 
       if (rendercubes) {
@@ -2105,7 +2118,7 @@ int main(int argc, char **argv) {
 
         for (int vq = VQ_FRONT; vq < VQ_DONE; ++vq) {
           // Hack: render to render.fxaaFbo
-          glBindFramebuffer(GL_FRAMEBUFFER, render.mainFbo[frameno & 1]);
+          glBindFramebuffer(GL_FRAMEBUFFER, render.mainFbo[curFbo]);
 
           camera.render(stereoMode, vq, program, render.polarity);
 
@@ -2141,7 +2154,8 @@ int main(int argc, char **argv) {
       glMatrixMode(GL_MODELVIEW);
       glLoadIdentity();
 
-      GLuint currentFrame = render.mainTex[frameno & 1];
+      const int curFbo = config.backbuffer ? (frameno & 1) : 0;
+      GLuint currentFrame = render.mainTex[curFbo];
 
       if (doingDoF) {
         // We have a render.shaderManager.dof shader.
@@ -2185,7 +2199,7 @@ int main(int argc, char **argv) {
 
           glActiveTexture(GL_TEXTURE2);
           glBindTexture(GL_TEXTURE_2D,
-                        render.mainDepth[frameno & 1]); // current depth
+                        render.mainDepth[curFbo]); // current depth
 
           GLuint dof_program = render.shaderManager.dof.program();
           glUseProgram(dof_program);
@@ -2238,7 +2252,7 @@ int main(int argc, char **argv) {
 
       // Pass current depth as texture 1
       glActiveTexture(GL_TEXTURE1);
-      glBindTexture(GL_TEXTURE_2D, render.mainDepth[frameno & 1]);
+      glBindTexture(GL_TEXTURE_2D, render.mainDepth[curFbo]);
       glUniform1i(glGetUniformLocation(final_program, "iDepth"), 1);
 
       if (doingDoF) {
@@ -2280,7 +2294,7 @@ int main(int argc, char **argv) {
 
         // Pass current depth as texture 1
         glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, render.mainDepth[frameno & 1]);
+        glBindTexture(GL_TEXTURE_2D, render.mainDepth[curFbo]);
 
         currentFrame = 0;
         glBindFramebuffer(GL_FRAMEBUFFER, 0); // default framebuffer as output
