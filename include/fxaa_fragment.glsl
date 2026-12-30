@@ -17,13 +17,18 @@ void main() {
   const float FXAA_SPAN_MAX = 8.0;
   const float FXAA_REDUCE_MUL = 1.0/8.0;
   const float FXAA_REDUCE_MIN = (1.0/128.0);
+  const float FXAA_EDGE_THRESHOLD = (1.0/8.0);
+  const float FXAA_EDGE_THRESHOLD_MIN = (1.0/32.0);
+
+  gl_FragDepth = texture2D(iDepth, iTexCoord).x;
 
   vec3 rgbNW = texture2D(iTexture, iTexCoord.xy + (vec2(-1.0, -1.0) * texScale)).xyz;
   vec3 rgbNE = texture2D(iTexture, iTexCoord.xy + (vec2(+1.0, -1.0) * texScale)).xyz;
   vec3 rgbSW = texture2D(iTexture, iTexCoord.xy + (vec2(-1.0, +1.0) * texScale)).xyz;
   vec3 rgbSE = texture2D(iTexture, iTexCoord.xy + (vec2(+1.0, +1.0) * texScale)).xyz;
-  vec3 rgbM  = texture2D(iTexture, iTexCoord.xy).xyz;
-  float alpha = texture2D(iTexture, iTexCoord.xy).a;
+  vec4 rgbaM = texture2D(iTexture, iTexCoord.xy);
+  vec3 rgbM  = rgbaM.xyz;
+  float alpha = rgbaM.a;
   
   vec3 luma = vec3(0.299, 0.587, 0.114);
   float lumaNW = dot(rgbNW, luma);
@@ -34,6 +39,11 @@ void main() {
   
   float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
   float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+
+  if ((lumaMax - lumaMin) < max(FXAA_EDGE_THRESHOLD_MIN, lumaMax * FXAA_EDGE_THRESHOLD)) {
+    gl_FragColor = rgbaM;
+    return;
+  }
   
   vec2 dir;
   dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
@@ -59,6 +69,4 @@ void main() {
   } else {
     gl_FragColor = vec4(rgbB, alpha);
   }
-
-  gl_FragDepth = texture2D(iDepth, iTexCoord).x;
 }
