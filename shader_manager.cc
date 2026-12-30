@@ -9,6 +9,7 @@ void ShaderManager::clear() {
   effects.clear();
   dof.clear();
   de_shader.clear();
+  cone.clear();
   fxaa.clear();
 }
 
@@ -70,6 +71,34 @@ bool ShaderManager::loadDEShader(const string &defines,
   } else {
     string extra_defines = extra_define + defines;
     return de_shader.compile(extra_defines, vertex, fragment) != 0;
+  }
+}
+
+bool ShaderManager::loadConeShader(const string &defines,
+                                   const char *extra_define) {
+  string vertex(default_vs);
+  string fragment(default_fs);
+
+  readFile(VERTEX_SHADER_FILE, &vertex);
+  readFile(FRAGMENT_SHADER_FILE, &fragment);
+
+  // Process synthetic #include statements.
+  size_t inc_pos;
+  while ((inc_pos = fragment.find("#include ")) != string::npos) {
+    size_t name_start = fragment.find("\"", inc_pos) + 1;
+    size_t name_end = fragment.find("\"", name_start);
+    string name(fragment, name_start, name_end - name_start);
+    size_t line_end = fragment.find("\n", inc_pos);
+    string inc;
+    readFile(name, &inc);
+    fragment.replace(inc_pos, line_end - inc_pos, inc);
+  }
+
+  if (extra_define == NULL) {
+    return cone.compile(defines, vertex, fragment) != 0;
+  } else {
+    string extra_defines = extra_define + defines;
+    return cone.compile(extra_defines, vertex, fragment) != 0;
   }
 }
 

@@ -671,23 +671,57 @@ void main() {
   float noise = pnoise(gl_FragCoord.xy);
 
   vec3 p = eye_out;
-  float totalD = d(p);
-  float side = sign(totalD);
-  totalD *= side * noise;  // Randomize first step.
+#if !defined(_FAKE_GLSL_) && defined(ST_CONE_PASS)
+  float D = d(p);
+  float side = (D < 0.0) ? -1.0 : 1.0;
+  float totalD = 0.0;
+  float effSteps = 0.0;
+  float cone_inv = 1.0 / (1.0 + cone_k);
+  for (int steps = 0; steps < max_steps; ++steps) {
+    D = side * d(p + dp * totalD);
+    float stepD = (D - totalD * cone_k) * cone_inv;
+    // Stop once cone margin consumes >75% of D to avoid Zeno-creeping steps
+    // that waste cone iterations and inflate glow step counts.
+    if (stepD <= D * 0.25) break;
+    effSteps += stepD / max(D, 1.0e-9);
+    totalD += stepD;
+    if (totalD > MAX_DIST) break;
+  }
+  gl_FragColor = vec4(totalD, effSteps, side, 0.0);
+#else
+
+  float totalD;
+  float side;
+  float coneSteps = 0.0;
+#ifndef _FAKE_GLSL_
+  if (cone_k > 0.0) {
+    vec3 coneData = texture2D(iCone, gl_FragCoord.xy / vec2(xres, yres)).xyz;
+    totalD = coneData.x;
+    coneSteps = coneData.y;
+    side = (coneData.z < 0.0) ? -1.0 : 1.0;
+  } else
+#endif
+  {
+    totalD = d(p);
+    side = sign(totalD);
+    totalD *= side * noise;  // Randomize first step.
+  }
   float m_dist = m_zoom * totalD;
 
   int steps = 0;  // number of marching steps we've taken for this ray.
   float colFactor = SHINE;
 
   // March first ray.
-  steps += rayMarch(p, dp, totalD, side, m_dist, m_zoom);
+  if (totalD < MAX_DIST) {
+    steps += rayMarch(p, dp, totalD, side, m_dist, m_zoom);
+  }
   vec3 rayCol, n;
   vec4 light = lightBulb(p + dp * totalD, dp, totalD);
   if (totalD < MAX_DIST) {
     p += dp * totalD;
     n = normal(p, m_dist * .5);
     rayCol = rayColor(p, dp, n, totalD, m_dist, side, m_zoom);
-    rayCol = mix(rayCol, glowColor, (float(steps)+noise)/float(max_steps) * glow_strength);
+    rayCol = mix(rayCol, glowColor, min(float(steps) + coneSteps + noise, float(max_steps)) / float(max_steps) * glow_strength);
   } else {
     rayCol = background_color(dp);
     //totalD = 0.;
@@ -734,4 +768,5 @@ if (firstD != 0.0)
   //finalCol = pow(clamp(finalCol, 0.0, 1.0), vec3(0.45));
 
   write_pixel(dir, firstD, finalCol);
+#endif
 }

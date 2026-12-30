@@ -19,6 +19,7 @@ public:
   Shader dof;
   Shader fxaa;
   Shader de_shader;
+  Shader cone;
 
   std::string glsl_source;
 
@@ -26,6 +27,8 @@ public:
   bool loadFractal(const std::string &defines, const char *extra_define = NULL);
   bool loadDEShader(const std::string &defines,
                     const char *extra_define = NULL);
+  bool loadConeShader(const std::string &defines,
+                      const char *extra_define = "#define ST_CONE_PASS\n");
   bool loadHelpers(const std::string &defines,
                    int stereoMode); // Need stereoMode for Oculus check? maybe
                                     // check internally or pass bool

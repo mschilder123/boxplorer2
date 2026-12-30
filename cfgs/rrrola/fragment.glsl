@@ -287,31 +287,63 @@ void main() {
   float noise = noise(gl_FragCoord.xy * time);
 
   vec3 p = eye_in;
+#ifdef ST_CONE_PASS
   float D = d(p);
-  float side = sign(D);
-  //float totalD = side * noise * D;   // Randomize first step.
-  float totalD = side * noise * D;
+  float side = (D < 0.0) ? -1.0 : 1.0;
+  float totalD = 0.0;
+  float effSteps = 0.0;
+  float cone_inv = 1.0 / (1.0 + cone_k);
+  for (int steps = 0; steps < max_steps; steps++) {
+    D = side * d(p + totalD * dp);
+    float stepD = (D - totalD * cone_k) * cone_inv;
+    // Stop once cone margin consumes >75% of D to avoid Zeno-creeping steps
+    // that waste cone iterations and inflate glow step counts.
+    if (stepD <= D * 0.25) break;
+    effSteps += stepD / max(D, 1.0e-9);
+    totalD += stepD;
+    if (totalD > MAX_DIST) break;
+  }
+  gl_FragColor = vec4(totalD, effSteps, side, 0.0);
+#else
+
+  float D;
+  float side;
+  float totalD;
+  float coneSteps = 0.0;
+  if (cone_k > 0.0) {
+    vec3 coneData = texture2D(iCone, gl_FragCoord.xy / vec2(xres, yres)).xyz;
+    totalD = coneData.x;
+    coneSteps = coneData.y;
+    side = (coneData.z < 0.0) ? -1.0 : 1.0;
+    D = MAX_DIST;
+  } else {
+    D = d(p);
+    side = sign(D);
+    totalD = side * noise * D;   // Randomize first step.
+  }
 
   // Intersect the view ray with the Mandelbox using raymarching.
   float m_dist = m_zoom * totalD * 4.0;
   int steps = 0;
-  for (; steps < max_steps; steps++) {
-    D = side * d(p + totalD * dp);
+  if (totalD < MAX_DIST) {
+    for (; steps < max_steps; steps++) {
+      D = side * d(p + totalD * dp);
 #if 0
-    if (D < 0) {
+      if (D < 0) {
 #if 1
-      write_pixel(dir, 10.0, vec3(1.0));
-      return;
+        write_pixel(dir, 10.0, vec3(1.0));
+        return;
 #endif
+      }
+#endif
+      totalD += D;
+      m_dist = m_zoom * totalD * 4.0;
+
+      if (D < m_dist) break;
+
+      if (totalD > MAX_DIST) break;
+      //m_dist = m_zoom * pow(1.0 + totalD, 2);
     }
-#endif
-    totalD += D;
-    m_dist = m_zoom * totalD * 4.0;
-
-    if (D < m_dist) break;
-
-    if (totalD > MAX_DIST) break;
-    //m_dist = m_zoom * pow(1.0 + totalD, 2);
   }
 
 #if 1
@@ -429,7 +461,8 @@ void main() {
   // Glow is based on the number of steps.
   col = mix(col,
             glowColor,
-            (float(steps)+noise)/float(max_steps) * glow_strength);
+            min(float(steps) + coneSteps + noise, float(max_steps)) / float(max_steps) * glow_strength);
 
   write_pixel(dir, totalD, sqrt(detail) * col);
+#endif
 }

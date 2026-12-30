@@ -25,6 +25,8 @@ uniform float speed;
 uniform sampler2D iBackbuffer;
 uniform int iBackbufferCount;
 uniform sampler2D iChannel0;
+uniform sampler2D iCone;
+uniform float cone_k;
 #endif  // _FAKE_GLSL_
 
 uniform int frameno;
@@ -48,12 +50,24 @@ const float PI = 3.14159265359;
 float de_for_host(vec3);
 bool setup_ray(vec3 eye, vec3 ray, OUT_(vec3,eye_out), OUT_(vec3,ray_out)) {
 #if defined(ST_DOME)
-  vec2 a = -1. + 2. * gl_FragCoord.xy / vec2(xres, yres);  // [-1..1]
+#ifdef ST_CONE_PASS
+  vec2 frag_xy = gl_FragCoord.xy * 8.0;
+#else
+  vec2 frag_xy = gl_FragCoord.xy;
+#endif
+  vec2 a = -1. + 2. * frag_xy / vec2(xres, yres);  // [-1..1]
+#ifdef ST_CONE_PASS
+  if (length(a) > 1.05) {
+    gl_FragColor = vec4(0.0, 0.0, 1.0, 0.0);
+    return false;
+  }
+#else
   if (length(a) > 1.) {
           gl_FragColor = vec4(0.);
           gl_FragDepth = 0.;
           return false;
   }
+#endif
   a *= .5 * PI;  // [-PI/2..PI/2]
   float ca = cos(a.x);
   float sa = sin(a.x);
@@ -76,7 +90,12 @@ bool setup_ray(vec3 eye, vec3 ray, OUT_(vec3,eye_out), OUT_(vec3,ray_out)) {
   return true;
 #endif      
 #if defined(ST_SPHERICAL)
-  vec2 a = -1. + 2. * gl_FragCoord.xy / vec2(xres, yres);
+#ifdef ST_CONE_PASS
+  vec2 frag_xy = gl_FragCoord.xy * 8.0;
+#else
+  vec2 frag_xy = gl_FragCoord.xy;
+#endif
+  vec2 a = -1. + 2. * frag_xy / vec2(xres, yres);
   a *= PI;
   a += PI;
   a.y += PI;
@@ -112,30 +131,42 @@ bool setup_ray(vec3 eye, vec3 ray, OUT_(vec3,eye_out), OUT_(vec3,ray_out)) {
 #if !defined(ST_NONE)
 #if defined ST_OCULUS
   float halfx = xres / 2.0;
+#ifdef ST_CONE_PASS
+  vec2 frag_xy = gl_FragCoord.xy * 8.0;
+#else
+  vec2 frag_xy = gl_FragCoord.xy;
+#endif
 
   vec2 q;
   if (sign(speed) < 0.0) {
     // left. 220 pixel shift towards center. Eyeballed.
     // TODO make relative to -1..1, not xres
     //      make close to hmd frustum
-    q = (gl_FragCoord.xy - vec2(-ipd * 10.0 + 220.0, 0.0)) / vec2(halfx, yres);
+    q = (frag_xy - vec2(-ipd * 10.0 + 220.0, 0.0)) / vec2(halfx, yres);
   } else {
     // right. 220 pixel shift towards center.
     // TODO make relative to -1..1, not xres
     //      make close to hmd frustum
-    q = (gl_FragCoord.xy - vec2(halfx + ipd * 10.0 - 220.0, 0.0)) / vec2(halfx, yres);
+    q = (frag_xy - vec2(halfx + ipd * 10.0 - 220.0, 0.0)) / vec2(halfx, yres);
   }
   vec2 p = -1.0 + 2.0 * q;
 
   vec2 oculus_scale = vec2(0.50, 0.55);  // x/y ratio eyeballed. TODO make close to hmd frustum
   p *= oculus_scale;
   float l2 = length(p);
+#ifdef ST_CONE_PASS
+  if (l2 > .60) {
+    gl_FragColor = vec4(0.0, 0.0, 1.0, 0.0);
+    return false;
+  }
+#else
   if (l2 > .56) { 
     // Don't waste time on pixels we can't see.
     gl_FragColor = vec4(0.5,0.,0.,0.);
     gl_FragDepth = 0.;
     return false;
   }
+#endif
   if (l2 > .01) {
     // drop off detail towards periphery
     detail = 1. - .75 * smoothstep(.01, .5, l2);

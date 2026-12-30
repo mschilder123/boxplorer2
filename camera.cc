@@ -111,6 +111,9 @@ void *Camera::map_address(const string &type, const string &name, int n) {
   if (name.compare("iLightDir") == 0) {
     return &this->iLightDir;
   }
+  if (name.compare("cone_k") == 0) {
+    return NULL; // Managed per-pass by host, not a user uniform.
+  }
 
   // for non-predefined uniforms, map them into couple of arrays,
   // so we'd get automagic uniform discovery and linkage.

@@ -172,9 +172,8 @@ struct RenderContext {
   GLuint mainDepth[NFBO];
 
   // 8x8 cone render stage
-  GLuint coneFbo = -1;
-  GLuint coneTex = -1;
-  GLuint coneDepth = -1;
+  GLuint coneFbo = 0;
+  GLuint coneTex = 0;
 
   GLuint fxaaFbo = -1;
   GLuint fxaaTex = -1;
@@ -206,6 +205,7 @@ void clearGlContext() {
   render.shaderManager.effects.clear();
   render.shaderManager.dof.clear();
   render.shaderManager.de_shader.clear();
+  render.shaderManager.cone.clear();
   render.shaderManager.fxaa.clear();
 
   // delete fbos and textures.
@@ -232,7 +232,8 @@ void clearGlContext() {
 
   glDeleteFramebuffers(1, &render.coneFbo);
   glDeleteTextures(1, &render.coneTex);
-  glDeleteTextures(1, &render.coneDepth);
+  render.coneFbo = 0;
+  render.coneTex = 0;
 
   if (render.hmd)
     render.hmd->FreeTextures();
@@ -1248,45 +1249,43 @@ bool initGraphics(bool fullscreenToggle, int w, int h, bool hideMouse) {
     } // render.shaderManager.fxaa.ok()
   }
 
-  if (config.enable_cone) { // cone tracing cache
-    DEBUG("Allocating cone buffers.");
-    glGenFramebuffers(1, &render.coneFbo);
-    glGenTextures(1, &render.coneTex);
-    glGenTextures(1, &render.coneDepth);
+  if (config.enable_cone &&
+      render.shaderManager.fractal.uniform_location("iCone") != -1) {
+#if defined(GL_RGBA32F)
+    render.shaderManager.loadConeShader(defines);
+    if (!render.shaderManager.cone.ok()) {
+      DEBUG("render.shaderManager.cone failed to compile: no cone tracing.");
+      DEBUG(":\n%s", render.shaderManager.cone.log().c_str());
+      while (glGetError() != GL_NO_ERROR)
+        ;
+    } else {
+      DEBUG("Allocating 8x8 cone buffer (%dx%d).", config.width / 8,
+            config.height / 8);
+      glGenFramebuffers(1, &render.coneFbo);
+      glGenTextures(1, &render.coneTex);
 
-    glActiveTexture(GL_TEXTURE0);
+      glActiveTexture(GL_TEXTURE0);
+      glBindTexture(GL_TEXTURE_2D, render.coneTex);
 
-    glBindTexture(GL_TEXTURE_2D, render.coneTex);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, config.width / 8,
+                   config.height / 8, 0, GL_RGBA, GL_FLOAT, NULL);
 
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, config.width / 8, config.height / 8,
-                 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+      glBindFramebuffer(GL_FRAMEBUFFER, render.coneFbo);
+      glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                             GL_TEXTURE_2D, render.coneTex, 0);
 
-    glBindTexture(GL_TEXTURE_2D, render.coneDepth);
+      CHECK_FRAMEBUFFER;
+      CHECK_ERROR;
 
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, config.width / 8,
-                 config.height / 8, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
-
-    glBindFramebuffer(GL_FRAMEBUFFER, render.coneFbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           render.coneTex, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           render.coneDepth, 0);
-
-    CHECK_FRAMEBUFFER;
-    CHECK_ERROR;
-
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glBindTexture(GL_TEXTURE_2D, 0);
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glBindTexture(GL_TEXTURE_2D, 0);
+    }
+#endif
   }
 
   if (stereoMode == ST_OCULUS) {
@@ -1554,7 +1553,7 @@ void initTwBar(enum StereoMode stereoMode) {
     TwDefine("GLOBAL fontsize=3");
   }
 
-  if (config.enable_cone) {
+  if (config.enable_cone && render.shaderManager.cone.ok()) {
     TwAddVarRW(bar, "cone", TW_TYPE_BOOL32, &camera.cone, "group=opt");
   }
 
@@ -1626,6 +1625,36 @@ void LoadKeyFrames(bool fixedFov) {
     keyframes.push_back(camera);
   }
   DEBUG("loaded %lu keyframes", (unsigned long)keyframes.size());
+}
+
+// Conservative half-angle tangent bounding an 8x8 pixel block (+20% margin).
+static float computeConeK(StereoMode mode, const Camera &cam,
+                          const Camera &cfg) {
+  double px_x = 0.0, px_y = 0.0;
+  switch (mode) {
+  case ST_OCULUS:
+    // Matches setup.inc oculus_scale = (0.50, 0.55), z = 0.50, side-by-side.
+    px_x = 4.0 / cfg.width;
+    px_y = 2.2 / cfg.height;
+    break;
+  case ST_SPHERICAL:
+    px_x = (2.0 * PI) / cfg.width;
+    px_y = PI / cfg.height;
+    break;
+  case ST_DOME:
+    px_x = PI / cfg.width;
+    px_y = PI / cfg.height;
+    break;
+  default: {
+    double x_scale = (mode == ST_SIDEBYSIDE || mode == ST_XEYED) ? 2.0 : 1.0;
+    double y_scale = (mode == ST_OVERUNDER) ? 2.0 : 1.0;
+    px_x = (2.0 * tan(cam.fov_x * PI / 360.0) * x_scale) / cfg.width;
+    px_y = (2.0 * tan(cam.fov_y * PI / 360.0) * y_scale) / cfg.height;
+    break;
+  }
+  }
+  double half_diag = 4.0 * sqrt(px_x * px_x + px_y * px_y);
+  return (float)(1.2 * half_diag);
 }
 
 void drawScreen(int leftRight = 3) {
@@ -2165,12 +2194,35 @@ int main(int argc, char **argv) {
         } // !config.disable_de
       }   // !rendering
 
-      glEnable(GL_DEPTH_TEST);
-      glDepthFunc(GL_ALWAYS); // we're writing Z every pixel
-      // glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+      const bool doingCone =
+          config.enable_cone && camera.cone && render.shaderManager.cone.ok() &&
+          render.coneFbo != 0 && stereoMode != ST_INTERLACED &&
+          stereoMode != ST_ANAGLYPH && stereoMode != ST_QUADBUFFER &&
+          !(stereoMode == ST_OVERUNDER && ((config.height / 8) & 1));
+      const float cone_k =
+          doingCone ? computeConeK(stereoMode, camera, config) : 0.0f;
+
+      auto runConePass = [&](ViewQuadrant vq) {
+        if (!doingCone)
+          return;
+        glDisable(GL_DEPTH_TEST);
+        glBindFramebuffer(GL_FRAMEBUFFER, render.coneFbo);
+        glViewport(0, 0, config.width / 8, config.height / 8);
+
+        GLuint cone_program = render.shaderManager.cone.program();
+        glUseProgram(cone_program);
+        glUniform1f(render.shaderManager.cone.uniform_location("cone_k"),
+                    cone_k);
+        glUniform1i(render.shaderManager.cone.uniform_location("frameno"),
+                    frameno);
+        camera.render(stereoMode, vq, cone_program, render.polarity);
+
+        glUseProgram(0);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, window.width(), window.height());
+      };
 
       GLuint program = render.shaderManager.fractal.program();
-      glUseProgram(program); // the render.shaderManager.fractal shader
 
       doingDoF = (config.enable_dof && render.shaderManager.dof.ok() &&
                   camera.enable_dof && camera.aperture != 0);
@@ -2182,35 +2234,51 @@ int main(int argc, char **argv) {
       // render.shaderManager.fxaa requires rendering to fbo.
       multiPass = doingDoF || doingFxaa || config.backbuffer;
 
-      // Set up input texture to render.shaderManager.fractal shader.
-      if (render.background_texture) {
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, render.background_texture);
-        glUniform1i(glGetUniformLocation(program, "iChannel0"), 0);
-      }
-
-      // Set up backbuffer as input.
-      if (config.backbuffer) {
-        glActiveTexture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, render.mainTex[(frameno & 1) ^ 1]);
-        glUniform1i(glGetUniformLocation(program, "iBackbuffer"), 1);
-        glUniform1i(glGetUniformLocation(program, "iBackbufferCount"),
-                    camera.iBackbufferCount);
-      }
-
-      glUniform1i(glGetUniformLocation(program, "frameno"), frameno);
-
       const int curFbo = config.backbuffer ? (frameno & 1) : 0;
 
-      if (multiPass) {
-        glBindFramebuffer(GL_FRAMEBUFFER, render.mainFbo[curFbo]);
-      }
+      auto bindFractalInputs = [&]() {
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_ALWAYS); // we're writing Z every pixel
+
+        glUseProgram(program); // the render.shaderManager.fractal shader
+
+        // Set up input texture to render.shaderManager.fractal shader.
+        if (render.background_texture) {
+          glActiveTexture(GL_TEXTURE0);
+          glBindTexture(GL_TEXTURE_2D, render.background_texture);
+          glUniform1i(render.shaderManager.fractal.uniform_location("iChannel0"),
+                      0);
+        }
+
+        // Set up backbuffer as input.
+        if (config.backbuffer) {
+          glActiveTexture(GL_TEXTURE1);
+          glBindTexture(GL_TEXTURE_2D, render.mainTex[(frameno & 1) ^ 1]);
+          glUniform1i(
+              render.shaderManager.fractal.uniform_location("iBackbuffer"), 1);
+          glUniform1i(
+              render.shaderManager.fractal.uniform_location("iBackbufferCount"),
+              camera.iBackbufferCount);
+        }
+
+        // Set up 8x8 cone tracing cache as input.
+        if (doingCone) {
+          glActiveTexture(GL_TEXTURE2);
+          glBindTexture(GL_TEXTURE_2D, render.coneTex);
+          glUniform1i(render.shaderManager.fractal.uniform_location("iCone"),
+                      2);
+        }
+        glUniform1f(render.shaderManager.fractal.uniform_location("cone_k"),
+                    cone_k);
+        glUniform1i(render.shaderManager.fractal.uniform_location("frameno"),
+                    frameno);
+      };
 
       if (rendercubes) {
-        glViewport(0, 0, config.width, config.height);
-
         for (int vq = VQ_FRONT; vq < VQ_DONE; ++vq) {
-          // Hack: render to render.fxaaFbo
+          runConePass(vq);
+          bindFractalInputs();
+          glViewport(0, 0, config.width, config.height);
           glBindFramebuffer(GL_FRAMEBUFFER, render.mainFbo[curFbo]);
 
           camera.render(stereoMode, vq, program, render.polarity);
@@ -2222,15 +2290,20 @@ int main(int argc, char **argv) {
 
         glViewport(0, 0, window.width(), window.height());
       } else {
-        if (stereoMode == ST_DOME) {
-          camera.render(stereoMode, VQ_UP, program, render.polarity);
-        } else {
-          // This is where the tflops go..
-          camera.render(stereoMode, VQ_FRONT, program, render.polarity);
+        ViewQuadrant vq = (stereoMode == ST_DOME) ? VQ_UP : VQ_FRONT;
+        runConePass(vq);
+        bindFractalInputs();
+        if (multiPass) {
+          glBindFramebuffer(GL_FRAMEBUFFER, render.mainFbo[curFbo]);
         }
+        // This is where the tflops go..
+        camera.render(stereoMode, vq, program, render.polarity);
       }
 
       glUseProgram(0);
+      glActiveTexture(GL_TEXTURE2);
+      glBindTexture(GL_TEXTURE_2D, 0);
+      glActiveTexture(GL_TEXTURE0);
       glBindTexture(GL_TEXTURE_2D, 0);
       glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
