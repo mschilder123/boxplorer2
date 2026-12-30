@@ -34,8 +34,7 @@ uniform int iters,    // Number of fractal iterations.
   max_steps;          // Maximum raymarching steps.
 
 // Colors. Can be negative or >1 for interestiong effects.
-vec3 backgroundColor = //vec3(0.07, 0.06, 0.16),
-  vec3(.2, .2, .2),
+vec3 backgroundColor = vec3(.2, .2, .2),
   surfaceColor1 = vec3(0.95, 0.64, 0.1),
   surfaceColor2 = vec3(0.89, 0.95, 0.75),
   surfaceColor3 = vec3(0.55, 0.06, 0.03),
@@ -77,7 +76,7 @@ float de_box(vec3 pos) {
   
     // scale, translate
     p = p*scale + P0;
-  p.xyz *= RotationMatrix;
+    p.xyz *= RotationMatrix;
   }
   return ((length(p.xyz) - absScalem1) / p.w - AbsScaleRaisedTo1mIters) * DIST_MULTIPLIER;
 }
@@ -98,7 +97,7 @@ float de_box_iters(vec3 pos, int niters) {
   
     // scale, translate
     p = p*scale + P0;
-  p.xyz *= RotationMatrix;
+    p.xyz *= RotationMatrix;
   }
   return ((length(p.xyz) - absScalem1) / p.w - pow(abs(SCALE), float(1-niters))) * DIST_MULTIPLIER;
 }
@@ -113,12 +112,12 @@ vec3 color_box_iters(vec3 pos, int niters) {
     float r2 = dot(p.xyz, p.xyz);
     p *= clamp(max(minRad2/r2, minRad2), 0.0, 1.0);
     p = p*scale.xyz + P0.xyz;
-//  p.xyz *= RotationMatrix;   // comment out for cool color interference, when rotated.
+//    p.xyz *= RotationMatrix;   // comment out for cool color interference, when rotated.
     trap = min(trap, r2);
   }
   // c.x: log final distance (fractional iteration count)
   // c.y: spherical orbit trap at (0,0,0)
-  vec2 c = clamp(vec2( 0.33*log(dot(p,p))-1.0, sqrt(trap) ), 0.0, 1.0);
+  vec2 c = clamp(vec2( 0.33*log(dot(p,p))-1.0, sqrt(trap)), 0.0, 1.0);
 
   return mix(mix(surfaceColor1, surfaceColor2, c.y), surfaceColor3, c.x);
 }
@@ -198,8 +197,8 @@ void main() {
     D = de_box(p + totalD * dp);
     if (D < m_dist) break;
     totalD += D;
-  if (D > MAX_DIST) break;
-  m_dist = min_dist * pow(totalD * par[8].x + 1.0, 100.*par[8].y);  // Vary LoD
+    if (D > MAX_DIST) break;
+    m_dist = min_dist * pow(totalD * par[8].x + 1.0, 100.*par[8].y);  // Vary LoD
   }
 
   p += totalD * dp;
@@ -225,8 +224,8 @@ void main() {
     col = blinn_phong(n, -dp, normalize(eye_in+vec3(0.,1.,0.)+dp), col, 1. /*clamp(delta/5., 1., 5.)*/);
     col = mix(aoColor, col, clamp(ambient_occlusion(p, n, niters), 0., 1.));
 
-  // fog
-  col = mix(col, backgroundColor, clamp(pow(1.+totalD*par[9].y, 2.)-1., 0., 1.));
+    // fog
+    col = mix(col, backgroundColor, clamp(pow(1.+totalD*par[9].y, 2.)-1., 0., 1.));
 
     // We've gone through all steps, but we haven't hit anything.
     // Mix in the background color.

@@ -36,7 +36,7 @@
 #define PI 3.14159265
 #endif
 
-#include "setup.inc"
+#include "include/setup.inc"
 #line 41
 
 // Camera position and direction.
@@ -398,7 +398,7 @@ vec3 c_mandelbox(vec3 pos) {
 }
 DECLARE_COLORING(c_mandelbox)
 
-// --- Refectoids DE, imported here so boxplorer.cc can haz DE; more fun to fly around with.
+// --- Reflectoids DE, imported here so boxplorer.cc can haz DE; more fun to fly around with.
 // --- note in refectoids.cfg, add d d_PKlein to let .exe know which DE to use.
 // Compute the distance from `pos` to the PKlein basic shape.
 float d_PZshape(vec3 p) {

@@ -156,7 +156,7 @@ float trace(inout vec3 p, in vec3 dp, inout float D, inout float totalD, in floa
   return float(steps);
 }
 
-float de_for_host(vec3 p) { return DE(p); }
+//float de_for_host(vec3 p) { return DE(p); }
 
 void main() {
   vec3 eye_in, dp; 

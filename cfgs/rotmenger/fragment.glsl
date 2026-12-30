@@ -2,6 +2,9 @@
 // Original formula by Tglad
 // - http://www.fractalforums.com/3d-fractal-generation/amazing-fractal
 //bermarte:k-menger by knighty
+#include "setup.inc"
+#line 6
+
 #define d de_menger
 
 #define P0 p0                    // standard Mandelbox
@@ -20,7 +23,7 @@
 #define MAX_DIST 4.0
 
 // Camera position and direction.
-varying vec3 eye, dir;
+//varying vec3 eye, dir;
 
 // Interactive parameters.
 uniform vec3 par[10];
@@ -32,12 +35,11 @@ uniform float
   glow_strength,      // How much glow is applied after max_steps.
   dist_to_color;      // How is background mixed with the surface color after max_steps.
 
-uniform float xres, yres, speed;
+//uniform float xres, yres, speed;
 
 uniform int iters,    // Number of fractal iterations.
   color_iters,        // Number of fractal iterations for coloring.
-  max_steps,          // Maximum raymarching steps.
-  frameno;
+  max_steps;          // Maximum raymarching steps.
 
 // Colors. Can be negative or >1 for interestiong effects.
 vec3 backgroundColor = vec3(0.07, 0.06, 0.16),
@@ -180,9 +182,6 @@ float ambient_occlusion(vec3 p, vec3 n) {
   return clamp(ao, 0.0, 1.0);
 }
 
-#include "setup.inc"
-#line 185
-
 void main() {
   vec3 eye_in, dp;
   if (!setup_ray(eye, dir, eye_in, dp)) return;
@@ -211,7 +210,7 @@ void main() {
     totalD += D;
 
     // Overstepping is based on the optimal length of the last step.
-    totalD += extraD = 0.096 * D*(D+extraD)/lastD;
+//    totalD += extraD = 0.096 * D*(D+extraD)/lastD;
   }
 
   p += totalD * dp;

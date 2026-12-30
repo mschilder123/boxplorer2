@@ -11,7 +11,7 @@
 #define SCALE par[0].y
 #define MINRAD2 par[0].x
 
-#define DIST_MULTIPLIER 0.5
+#define DIST_MULTIPLIER 0.9
 #define MAX_DIST 4.0
 
 // Camera position and direction.
@@ -77,7 +77,8 @@ float de_box(vec3 pos) {
   
     // scale, translate
     p = p*scale + P0;
-  p.xyz *= RotationMatrix;
+    // rotate
+    p.xyz *= RotationMatrix;
   }
   return ((length(p.xyz) - absScalem1) / p.w - AbsScaleRaisedTo1mIters) * DIST_MULTIPLIER;
 }
@@ -98,7 +99,8 @@ float de_box_iters(vec3 pos, int niters) {
   
     // scale, translate
     p = p*scale + P0;
-  p.xyz *= RotationMatrix;
+    // rotate
+    p.xyz *= RotationMatrix;
   }
   return ((length(p.xyz) - absScalem1) / p.w - pow(abs(SCALE), float(1-niters))) * DIST_MULTIPLIER;
 }
@@ -113,7 +115,7 @@ vec3 color_box_iters(vec3 pos, int niters) {
     float r2 = dot(p.xyz, p.xyz);
     p *= clamp(max(minRad2/r2, minRad2), 0.0, 1.0);
     p = p*scale.xyz + P0.xyz;
-//  p.xyz *= RotationMatrix;   // comment out for cool color interference, when rotated.
+    p.xyz *= RotationMatrix;   // comment out for cool color interference, when rotated.
     trap = min(trap, r2);
   }
   // c.x: log final distance (fractional iteration count)

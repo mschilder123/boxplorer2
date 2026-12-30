@@ -132,7 +132,7 @@ vec3 calculateColor(vec3 origin, vec3 ray, vec3 light) {
     float t = infinity;          
 
     vec2 tRoom = intersectCube(origin, ray, rootCube);       
-    if(tRoom.x < tRoom.y) t = tRoom.y;  
+    if(tRoom.x < tRoom.y) t = tRoom.y;
 
     float tSphere0 = intersectSphere(origin, ray, sphere0);
     float tSphere1 = intersectSphere(origin, ray, sphere1);
