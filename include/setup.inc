@@ -130,7 +130,7 @@ bool setup_ray(vec3 eye, vec3 ray, OUT_(vec3,eye_out), OUT_(vec3,ray_out)) {
   vec2 oculus_scale = vec2(0.50, 0.55);  // x/y ratio eyeballed. TODO make close to hmd frustum
   p *= oculus_scale;
   float l2 = length(p);
-  if (l2 > .5) { 
+  if (l2 > .56) { 
     // Don't waste time on pixels we can't see.
     gl_FragColor = vec4(0.5,0.,0.,0.);
     gl_FragDepth = 0.;
