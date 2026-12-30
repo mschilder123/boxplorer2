@@ -1044,7 +1044,9 @@ bool initGraphics(bool fullscreenToggle, int w, int h, bool hideMouse) {
     }
 
     if (render.shaderManager.dof.ok()) {
-      // Create and initialize blur fbos.
+      // Create and initialize half-res blur and scratch fbos.
+      int dofWidth = max(1, config.width / 2);
+      int dofHeight = max(1, config.height / 2);
 
       glGenTextures(ARRAYSIZE(render.blurTex), render.blurTex);
 
@@ -1057,8 +1059,8 @@ bool initGraphics(bool fullscreenToggle, int w, int h, bool hideMouse) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
-        glTexImage2D(GL_TEXTURE_2D, 0, xGL_RGBA32F, config.width, config.height,
-                     0, GL_BGRA, xGL_FLOAT, NULL);
+        glTexImage2D(GL_TEXTURE_2D, 0, xGL_RGBA32F, dofWidth, dofHeight, 0,
+                     GL_BGRA, xGL_FLOAT, NULL);
 
         glBindTexture(GL_TEXTURE_2D, 0);
 
@@ -1081,12 +1083,8 @@ bool initGraphics(bool fullscreenToggle, int w, int h, bool hideMouse) {
         // Back to normal framebuffer.
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
       }
-    }
 
-    if (render.shaderManager.dof.ok() || render.shaderManager.fxaa.ok()) {
-
-      // Create and initialize scratch fbo.
-
+      // Create and initialize half-res scratch fbo for DoF separable passes.
       glGenTextures(1, &render.scratchTex);
       glGenFramebuffers(1, &render.scratchFbo);
 
@@ -1098,8 +1096,8 @@ bool initGraphics(bool fullscreenToggle, int w, int h, bool hideMouse) {
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 
-      glTexImage2D(GL_TEXTURE_2D, 0, xGL_RGBA32F, config.width, config.height,
-                   0, GL_BGRA, xGL_FLOAT, NULL);
+      glTexImage2D(GL_TEXTURE_2D, 0, xGL_RGBA32F, dofWidth, dofHeight, 0,
+                   GL_BGRA, xGL_FLOAT, NULL);
 
       glBindFramebuffer(GL_FRAMEBUFFER, render.scratchFbo);
       glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
@@ -1112,7 +1110,7 @@ bool initGraphics(bool fullscreenToggle, int w, int h, bool hideMouse) {
 
       glBindFramebuffer(GL_FRAMEBUFFER, 0);
       glBindTexture(GL_TEXTURE_2D, 0);
-    } // render.shaderManager.dof.ok() || render.shaderManager.fxaa.ok()
+    }
 
     if (render.shaderManager.fxaa.ok()) {
 
@@ -2147,7 +2145,11 @@ int main(int argc, char **argv) {
 
       if (doingDoF) {
         // We have a render.shaderManager.dof shader.
-        // Compute iBlur0 and iBlur1
+        // Compute iBlur0 and iBlur1 at half resolution.
+        int dofWidth = max(1, config.width / 2);
+        int dofHeight = max(1, config.height / 2);
+        glViewport(0, 0, dofWidth, dofHeight);
+
         for (int i = 0; i < NBLUR * 2; ++i) {
 
           // Setup input texture.
@@ -2205,6 +2207,8 @@ int main(int argc, char **argv) {
           // glDisable(GL_TEXTURE_2D);  // no texture
           glBindFramebuffer(GL_FRAMEBUFFER, 0); // default framebuffer
         }
+
+        glViewport(0, 0, window.width(), window.height());
       } // dof
 
       CHECK_ERROR;

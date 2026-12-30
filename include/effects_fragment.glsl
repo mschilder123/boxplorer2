@@ -15,8 +15,11 @@ void main() {
 
   // blur?
   if (enable_dof) {
-    color = min(texture2D(iBlur0, iTexCoord),
-                texture2D(iBlur1, iTexCoord));
+    vec4 sharp = texture2D(iTexture, iTexCoord);
+    vec4 blur = min(texture2D(iBlur0, iTexCoord),
+                    texture2D(iBlur1, iTexCoord));
+    float coc = max(sharp.a, blur.a);
+    color = mix(sharp, blur, smoothstep(0.0, 0.15, coc));
   } else {
     color = texture2D(iTexture, iTexCoord);
   }

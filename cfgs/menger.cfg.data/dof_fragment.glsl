@@ -27,14 +27,14 @@ vec2 texRez = vec2(1.0/xres, 1.0/yres);
 #define S(x) (x)
 #endif
 
-vec4 mixDimension(vec2 coord) {
+vec4 mixDimension(vec2 coord, vec4 rawCenter) {
   const float bleedingBias = 0.02;
   const float bleedingMult = 30.0;
 
   float totalWeight = 0.0;
   vec4 color = vec4(0.0, 0.0, 0.0, 0.0);
 
-  vec4 centerPixel = P(texture2D(iTexture, coord));
+  vec4 centerPixel = P(rawCenter);
   float centerDepth = texture2D(iDepth, coord).x;
  
   vec2 xory;
@@ -70,9 +70,11 @@ vec4 mixDimension(vec2 coord) {
 }
 
 void main() {
-  vec4 col;
+  vec4 center = texture2D(iTexture, iTexCoord);
+  if (center.a < 0.005) {
+    gl_FragColor = center;
+    return;
+  }
 
-  col = S(mixDimension(iTexCoord));
-
-  gl_FragColor = col;
+  gl_FragColor = S(mixDimension(iTexCoord, center));
 }
