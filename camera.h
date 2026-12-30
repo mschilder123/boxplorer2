@@ -501,9 +501,7 @@ public:
       break;
     case ST_COMPUTE_DE_ONLY:
       setUniforms(1.0, 0.0, 1.0, 0.0, speed, program);
-      float xrange = 4.0 / width; // Aim for ~8x8 pixels.
-      float yrange = 4.0 / height;
-      glRectf(-1, 1, -1 + xrange, 1 - yrange); // Only care about top corner.
+      glRects(-1, -1, 1, 1); // Render into 1x1 DE FBO.
       break;
     }
   }

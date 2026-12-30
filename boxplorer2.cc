@@ -727,9 +727,8 @@ unsigned int getBGRpixel(int x, int y) {
   return val;
 }
 
-GLSL::vec3 getPixelColor(int x, int y) {
+GLSL::vec3 getPixelColor(int x, int y, int height) {
   float img[3];
-  int height = config.height;
   glReadBuffer(GL_COLOR_ATTACHMENT0);
   glReadPixels(x, height - 1 - y, 1, 1, GL_RGB, GL_FLOAT, img);
   return GLSL::vec3(img);
@@ -915,8 +914,8 @@ bool initGraphics(bool fullscreenToggle, int w, int h, bool hideMouse) {
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, config.width, config.height, 0,
-                   GL_RGB, GL_FLOAT, NULL);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 1, 1, 0, GL_RGB, GL_FLOAT,
+                   NULL);
       glBindTexture(GL_TEXTURE_2D, 0);
 
       glBindFramebuffer(GL_FRAMEBUFFER, render.de_fbo);
@@ -2036,12 +2035,13 @@ int main(int argc, char **argv) {
             glBindFramebuffer(GL_FRAMEBUFFER, render.de_fbo);
 
             // Read previous' round computation, stored as pixel.
-            GLSL::vec3 col = getPixelColor(0, 0);
+            GLSL::vec3 col = getPixelColor(0, 0, 1);
             de = fabs(col.x);
 
-            // Compute DE using shader.
+            // Compute DE using shader into 1x1 FBO.
             // We'll read the result next round so no costly glFinish needed.
             // TODO: use for auto-focus using center-weighted samples?
+            glViewport(0, 0, 1, 1);
             GLuint program = render.shaderManager.de_shader.program();
             glUseProgram(program);
             camera.render(ST_COMPUTE_DE_ONLY, VQ_FRONT, program,
@@ -2049,6 +2049,7 @@ int main(int argc, char **argv) {
 
             glUseProgram(0);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glViewport(0, 0, window.width(), window.height());
           }
 
           if (de != 0.0 && de != last_de) {
