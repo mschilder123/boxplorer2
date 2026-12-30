@@ -719,15 +719,108 @@ void LoadBackground() {
   }
 }
 
-// Return BGR value of pixel x,y.
-unsigned int getBGRpixel(int x, int y) {
-  unsigned char img[3];
-  int height = config.height;
-  glPixelStorei(GL_PACK_ALIGNMENT, 1);
-  glReadBuffer(GL_FRONT);
-  glReadPixels(x, height - 1 - y, 1, 1, GL_BGR, GL_UNSIGNED_BYTE, img);
-  unsigned int val = img[0] * 256 * 256 + img[1] * 256 + img[2];
-  return val;
+// Pick the nearest visible keyframe marker under screen pixel (mouseX, mouseY)
+// on the CPU, avoiding synchronous glReadPixels(GL_FRONT) GPU pipeline stalls.
+bool pickKeyframe(int mouseX, int mouseY, Camera &cam,
+                  const vector<Camera> &kfs, bool splinesVisible,
+                  size_t *out_kf) {
+  if (!splinesVisible || kfs.size() <= 1)
+    return false;
+
+  const int w = window.width();
+  const int h = window.height();
+  if (w <= 0 || h <= 0)
+    return false;
+
+  const double tan_hx = tan(cam.fov_x * PI / 360.0);
+  const double tan_hy = tan(cam.fov_y * PI / 360.0);
+  if (tan_hx <= 0.0 || tan_hy <= 0.0)
+    return false;
+
+  double z_near = fabs(cam.speed);
+  if (z_near <= 0.0)
+    z_near = 1e-9;
+  const double z_far = z_near * 65535.0;
+
+  const double *cpos = cam.pos();
+  const double *cright = cam.right();
+  const double *cup = cam.up();
+  const double *cahead = cam.ahead();
+
+  // Matches glLineWidth(13) keyframe markers plus a small picking margin.
+  const double pickRadius2 = 8.0 * 8.0;
+  bool found = false;
+  double bestZ = DBL_MAX;
+  size_t bestIdx = 0;
+
+  for (size_t i = 0; i < kfs.size(); ++i) {
+    const double *kpos = &kfs[i].v[12];
+    const double *kright = &kfs[i].v[0];
+    const double kspd = kfs[i].speed;
+
+    // Endpoints of keyframe marker segment relative to camera position.
+    double a[3] = {kpos[0] + kright[0] * kspd - cpos[0],
+                   kpos[1] + kright[1] * kspd - cpos[1],
+                   kpos[2] + kright[2] * kspd - cpos[2]};
+    double b[3] = {kpos[0] - kright[0] * kspd - cpos[0],
+                   kpos[1] - kright[1] * kspd - cpos[1],
+                   kpos[2] - kright[2] * kspd - cpos[2]};
+
+    double ax = dot(a, cright), ay = dot(a, cup), az = dot(a, cahead);
+    double bx = dot(b, cright), by = dot(b, cup), bz = dot(b, cahead);
+
+    if ((az < z_near && bz < z_near) || (az > z_far && bz > z_far))
+      continue;
+
+    // Clip against near plane so projection stays well-behaved.
+    if (az < z_near) {
+      double t = (z_near - az) / (bz - az);
+      ax += t * (bx - ax);
+      ay += t * (by - ay);
+      az = z_near;
+    } else if (bz < z_near) {
+      double t = (z_near - bz) / (az - bz);
+      bx += t * (ax - bx);
+      by += t * (ay - by);
+      bz = z_near;
+    }
+
+    const double sx0 = (ax / (az * tan_hx) * 0.5 + 0.5) * w;
+    const double sy0 = (0.5 - ay / (az * tan_hy) * 0.5) * h;
+    const double sx1 = (bx / (bz * tan_hx) * 0.5 + 0.5) * w;
+    const double sy1 = (0.5 - by / (bz * tan_hy) * 0.5) * h;
+
+    const double vx = sx1 - sx0;
+    const double vy = sy1 - sy0;
+    const double len2 = vx * vx + vy * vy;
+    double t = 0.0;
+    if (len2 > 1e-6) {
+      t = ((mouseX - sx0) * vx + (mouseY - sy0) * vy) / len2;
+      if (t < 0.0)
+        t = 0.0;
+      else if (t > 1.0)
+        t = 1.0;
+    }
+
+    const double px = sx0 + t * vx;
+    const double py = sy0 + t * vy;
+    const double dx = mouseX - px;
+    const double dy = mouseY - py;
+    const double dist2 = dx * dx + dy * dy;
+
+    if (dist2 <= pickRadius2) {
+      const double z = az + t * (bz - az);
+      if (z < bestZ) {
+        bestZ = z;
+        bestIdx = i;
+        found = true;
+      }
+    }
+  }
+
+  if (found && out_kf)
+    *out_kf = bestIdx;
+  return found;
 }
 
 GLSL::vec3 getPixelColor(int x, int y, int height) {
@@ -2493,43 +2586,42 @@ int main(int argc, char **argv) {
 
         case SDL_MOUSEBUTTONDOWN: {
           if (input.grabbed == false) {
-            unsigned int bgr = getBGRpixel(event.button.x, event.button.y);
-            if ((bgr & 0xffff) == 0) {
-              // No red or green at all : probably a keyframe marker (fragile).
-              size_t kf = 255 - (bgr >> 16);
-              if (kf < keyframes.size()) {
-                DEBUG("selected keyframe %lu", (unsigned long)kf);
-                keyframe = kf;
-                dragging = true;
-                ignoreNextMouseUp = true;
-                XXX_SDL_SetCursor(input.hand);
+            const bool splinesVisible =
+                !config.no_spline && stereoMode == ST_NONE && splines.empty();
+            size_t kf = 0;
+            if (pickKeyframe(event.button.x, event.button.y, camera, keyframes,
+                             splinesVisible, &kf)) {
+              DEBUG("selected keyframe %lu", (unsigned long)kf);
+              keyframe = kf;
+              dragging = true;
+              ignoreNextMouseUp = true;
+              XXX_SDL_SetCursor(input.hand);
 
-                // Compute center point of dragging plane,
-                // the plane though keyframe and orthogonal to view dir.
-                double raw_dist = camera.distanceTo(keyframes[keyframe]);
-                float dx = -event.button.x + config.width / 2;  // [-w/2 .. w/2]
-                float dy = -config.height / 2 + event.button.y; // [-h/2 .. h/2]
-                float ax = (camera.fov_x / (float)config.width) * dx;
-                float ay = (camera.fov_y / (float)config.height) * dy;
-                // Straight ahead dist to keyframe plane
-                double dist =
-                    raw_dist * cos(GLSL::radians(ax)) * cos(GLSL::radians(ay));
+              // Compute center point of dragging plane,
+              // the plane though keyframe and orthogonal to view dir.
+              double raw_dist = camera.distanceTo(keyframes[keyframe]);
+              float dx = -event.button.x + config.width / 2;  // [-w/2 .. w/2]
+              float dy = -config.height / 2 + event.button.y; // [-h/2 .. h/2]
+              float ax = (camera.fov_x / (float)config.width) * dx;
+              float ay = (camera.fov_y / (float)config.height) * dy;
+              // Straight ahead dist to keyframe plane
+              double dist =
+                  raw_dist * cos(GLSL::radians(ax)) * cos(GLSL::radians(ay));
 
-                GLSL::dvec3 O(camera.pos()), dir(camera.ahead());
-                O += dir * dist; // Center on keyframe plane, parallel to screen
+              GLSL::dvec3 O(camera.pos()), dir(camera.ahead());
+              O += dir * dist; // Center on keyframe plane, parallel to screen
 
-                // Compute step per pixel at distance 1
-                float step_x =
-                    tan(GLSL::radians(camera.fov_x / 2)) / (config.width / 2);
-                float step_y =
-                    tan(GLSL::radians(camera.fov_y / 2)) / (config.height / 2);
+              // Compute step per pixel at distance 1
+              float step_x =
+                  tan(GLSL::radians(camera.fov_x / 2)) / (config.width / 2);
+              float step_y =
+                  tan(GLSL::radians(camera.fov_y / 2)) / (config.height / 2);
 
-                // Populate DragCtx
-                DragCtx.center = O;
-                DragCtx.dist = dist;
-                DragCtx.step_x = step_x;
-                DragCtx.step_y = step_y;
-              }
+              // Populate DragCtx
+              DragCtx.center = O;
+              DragCtx.dist = dist;
+              DragCtx.step_x = step_x;
+              DragCtx.step_y = step_y;
             }
           } else { // input.grabbed == true
             switch (event.button.button) {
@@ -2556,21 +2648,13 @@ int main(int argc, char **argv) {
           }
           if (input.grabbed == false) {
             if (dragging == false) {
-              // Peek at framebuffer color for keyframe markers.
-              unsigned int bgr = getBGRpixel(event.motion.x, event.motion.y);
-              // DEBUG("bgr = %06x", bgr);
-              if ((bgr & 0xffff) == 0) {
-                // No red or green at all : probably a keyframe marker.
-                size_t kf = 255 - (bgr >> 16);
-                if (kf < keyframes.size()) {
-                  DEBUG("keyframe %lu", (unsigned long)kf);
-                  if (SDL_GetCursor() == input.arrow) {
-                    XXX_SDL_SetCursor(input.hand);
-                  }
-                } else {
-                  if (SDL_GetCursor() == input.hand) {
-                    XXX_SDL_SetCursor(input.arrow);
-                  }
+              const bool splinesVisible =
+                  !config.no_spline && stereoMode == ST_NONE && splines.empty();
+              size_t kf = 0;
+              if (pickKeyframe(event.motion.x, event.motion.y, camera,
+                               keyframes, splinesVisible, &kf)) {
+                if (SDL_GetCursor() == input.arrow) {
+                  XXX_SDL_SetCursor(input.hand);
                 }
               } else {
                 if (SDL_GetCursor() == input.hand) {
