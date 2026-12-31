@@ -127,50 +127,63 @@ vec3 path(float t){
 	return vec3(2.5+tx+saw(tx),0.5,t+saw(t+0.5))*5.0;
 }
 void main() {
-	float px=0.5/size.y;
-	L=normalize(vec3(0.4,0.8,-0.6));
-	float tim=time*0.1;
-	vec3 ro=(path(tim)+path(tim+0.1)+path(tim+0.3))/3.0;
-	vec3 ta=(ro+path(tim+0.66)+path(tim+0.84))/3.0-ro;ta.y-=dot(ta,ta)*0.13;
-	
-	vec3 rd=lookat(ta)*normalize(vec3((2.0*gl_FragCoord.xy-size.xy)/size.y,3.0));
-	//ro=eye*10.0;rd=normalize(dir);
+	vec3 ro, rd;
+	if (!setup_ray(eye, dir, ro, rd)) return;
 
-  if (!setup_ray(eye, dir, ro, rd)) return;
+#ifdef ST_CONE_PASS
+	float t = 0.0;
+	float cone_inv = 1.0 / (1.0 + cone_k);
+	for (int i = 0; i < 64; i++) {
+		float d = DE(ro + rd * t);
+		float stepD = (d - t * cone_k) * cone_inv;
+		if (stepD <= d * 0.25) break;
+		t += stepD;
+		if (t > 1000.0) break;
+	}
+	gl_FragColor = vec4(t, 0.0, 1.0, 0.0);
+#else
+	float px = 0.5 / size.y;
+	L = normalize(vec3(0.4, 0.8, -0.6));
 
-	float t=DE(ro)*rndStart(),d=0.0,od=10.0;
-	vec3 edge=vec3(-1.0);
-	bool bGrab=false;
-	vec3 col=Sky(rd);
-	for(int i=0;i<64;i++){
-		t+=d;
-		d=DE(ro+rd*t);
-		if(d>od){
-			if(bGrab && od<px*t && edge.x<0.0){
-				edge=vec3(edge.yz,t-od);
-				bGrab=false;
-			}
-		}else bGrab=true;
-		od=d;
-		#ifdef SHOW_INTERSECTIONS
-			d=max(d,0.01);
-			if(ints>1){gl_FragColor = vec4(1.0,0.0,0.0,1.0);return;}
-			ints=0;
-		#endif
-		if(t>1000.0 || d<0.00001)break;
+	float t = (cone_k > 0.0)
+	              ? texture2D(iCone, gl_FragCoord.xy / vec2(xres, yres)).x
+	              : DE(ro) * rndStart();
+	float d = 0.0, od = 10.0;
+	vec3 edge = vec3(-1.0);
+	bool bGrab = false;
+	vec3 col = Sky(rd);
+	if (t <= 1000.0) {
+		for (int i = 0; i < 64; i++) {
+			t += d;
+			d = DE(ro + rd * t);
+			if (d > od) {
+				if (bGrab && od < px * t && edge.x < 0.0) {
+					edge = vec3(edge.yz, t - od);
+					bGrab = false;
+				}
+			} else bGrab = true;
+			od = d;
+			#ifdef SHOW_INTERSECTIONS
+				d = max(d, 0.01);
+				if (ints > 1) { gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0); return; }
+				ints = 0;
+			#endif
+			if (t > 1000.0 || d < 0.00001) break;
+		}
 	}
-	bool bFill=false;
-	d*=0.1;
-	if(d<px*t && t<1000.0){
-		if(edge.x>0.0)edge=edge.zxy;
-		edge=vec3(edge.yz,t);
-		bFill=true;
+	bool bFill = false;
+	d *= 0.1;
+	if (d < px * t && t < 1000.0) {
+		if (edge.x > 0.0) edge = edge.zxy;
+		edge = vec3(edge.yz, t);
+		bFill = true;
 	}
-	for(int i=0;i<3;i++){
-		if(edge.z>0.0)col=Color(ro,rd,edge.z,px,col,bFill);
-		edge=edge.zxy;
-		bFill=false;
+	for (int i = 0; i < 3; i++) {
+		if (edge.z > 0.0) col = Color(ro, rd, edge.z, px, col, bFill);
+		edge = edge.zxy;
+		bFill = false;
 	}
 	//gl_FragColor = vec4(4.0*col,1.0);
-  write_pixel(dir, t, 4. * col);
+	write_pixel(dir, t, 4. * col);
+#endif
 }
