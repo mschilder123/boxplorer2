@@ -108,6 +108,8 @@ float de_menger(vec3 z0) {
     return max(menger,-menger);  // also known as abs()?
 }
 
+float de_for_host(vec3 p) { return d(p); }
+
 // Compute the color at `pos`.
 vec3 color(vec3 pos) {
   vec3 p = pos, p0 = p;
