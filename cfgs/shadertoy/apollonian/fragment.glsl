@@ -46,12 +46,13 @@ vec4 trap( vec3 p ) {
   return orb;
 }
 
-float trace( in vec3 ro, in vec3 rd ) {
+float trace( in vec3 ro, in vec3 rd, in float t0 ) {
   float maxd = 100.0;
+  if (t0 > maxd) return -1.0;
   float m_zoom = zoom * .5 / xres;
-  float precis = 0.0001;
+  float precis = max(0.0001, m_zoom * t0);
     float h = 0.0;
-  float t = 0.0;
+  float t = t0;
     for( int i=0; i<200; i++ ) {
       h = de( ro+rd*t );
     if( abs(h)<precis||t>maxd ) break;
@@ -79,9 +80,27 @@ void main(void) {
     return;
   }
 
+#ifdef ST_CONE_PASS
+  float maxd = 100.0;
+  float t = 0.0;
+  float cone_inv = 1.0 / (1.0 + cone_k);
+  for( int i=0; i<200; i++ ) {
+    float h = de( ro+rd*t );
+    float stepD = (h - t * cone_k) * cone_inv;
+    if( stepD <= h * 0.25 ) break;
+    t += stepD;
+    if( t > maxd ) break;
+  }
+  gl_FragColor = vec4(t, 0.0, 1.0, 0.0);
+#else
+  float t0 = 0.0;
+  if( cone_k > 0.0 ) {
+    t0 = texture2D(iCone, gl_FragCoord.xy / vec2(xres, yres)).x;
+  }
+
     // trace  
   vec3 col = vec3(0.0);
-  float t = trace( ro, rd );
+  float t = trace( ro, rd, t0 );
   if( t>0.0 ) {
     vec3 pos = ro + t*rd;
     vec4 tra = trap( pos );
@@ -113,4 +132,5 @@ void main(void) {
   col = mix( col, smoothstep( 0.0, 1.0, col ), 0.25 );
   
   write_pixel(dir, t, col);  // boxplorify write
+#endif
 }
