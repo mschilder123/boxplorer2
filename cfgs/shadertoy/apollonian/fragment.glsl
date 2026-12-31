@@ -82,12 +82,15 @@ void main(void) {
 
 #ifdef ST_CONE_PASS
   float maxd = 100.0;
+  float m_zoom = zoom * 0.5 / xres;
+  float cone_r = cone_k + m_zoom;
+  float cone_inv = 1.0 / (1.0 + cone_r);
   float t = 0.0;
-  float cone_inv = 1.0 / (1.0 + cone_k);
   for( int i=0; i<200; i++ ) {
     float h = de( ro+rd*t );
-    float stepD = (h - t * cone_k) * cone_inv;
-    if( stepD <= h * 0.25 ) break;
+    float clearD = h - 0.0001;
+    float stepD = (clearD - t * cone_r) * cone_inv;
+    if( clearD <= 0.0 || stepD <= clearD * 0.25 ) break;
     t += stepD;
     if( t > maxd ) break;
   }

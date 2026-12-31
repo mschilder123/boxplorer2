@@ -676,10 +676,11 @@ void main() {
   float side = (D < 0.0) ? -1.0 : 1.0;
   float totalD = 0.0;
   float effSteps = 0.0;
-  float cone_inv = 1.0 / (1.0 + cone_k);
+  float cone_r = cone_k + m_zoom;
+  float cone_inv = 1.0 / (1.0 + cone_r);
   for (int steps = 0; steps < max_steps; ++steps) {
     D = side * d(p + dp * totalD);
-    float stepD = (D - totalD * cone_k) * cone_inv;
+    float stepD = (D - totalD * cone_r) * cone_inv;
     // Stop once cone margin consumes >75% of D to avoid Zeno-creeping steps
     // that waste cone iterations and inflate glow step counts.
     if (stepD <= D * 0.25) break;

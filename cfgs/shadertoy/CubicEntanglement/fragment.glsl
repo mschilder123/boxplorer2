@@ -131,11 +131,13 @@ void main() {
 	if (!setup_ray(eye, dir, ro, rd)) return;
 
 #ifdef ST_CONE_PASS
+	float px = 0.5 / size.y;
+	float cone_r = cone_k + px;
+	float cone_inv = 1.0 / (1.0 + cone_r);
 	float t = 0.0;
-	float cone_inv = 1.0 / (1.0 + cone_k);
 	for (int i = 0; i < 64; i++) {
 		float d = DE(ro + rd * t);
-		float stepD = (d - t * cone_k) * cone_inv;
+		float stepD = (d - t * cone_r) * cone_inv;
 		if (stepD <= d * 0.25) break;
 		t += stepD;
 		if (t > 1000.0) break;

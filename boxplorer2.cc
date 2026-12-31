@@ -1627,7 +1627,7 @@ void LoadKeyFrames(bool fixedFov) {
   DEBUG("loaded %lu keyframes", (unsigned long)keyframes.size());
 }
 
-// Conservative half-angle tangent bounding an 8x8 pixel block (+20% margin).
+// Conservative half-angle tangent bounding an 8x8 pixel block (+35% margin).
 static float computeConeK(StereoMode mode, const Camera &cam,
                           const Camera &cfg) {
   double px_x = 0.0, px_y = 0.0;
@@ -1653,8 +1653,12 @@ static float computeConeK(StereoMode mode, const Camera &cam,
     break;
   }
   }
-  double half_diag = 4.0 * sqrt(px_x * px_x + px_y * px_y);
-  return (float)(1.2 * half_diag);
+  int coneW = max(1, cfg.width / 8);
+  int coneH = max(1, cfg.height / 8);
+  double half_x = 0.5 * ((double)cfg.width / coneW) * px_x;
+  double half_y = 0.5 * ((double)cfg.height / coneH) * px_y;
+  double half_diag = sqrt(half_x * half_x + half_y * half_y);
+  return (float)(1.35 * half_diag);
 }
 
 void drawScreen(int leftRight = 3) {

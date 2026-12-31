@@ -194,18 +194,51 @@ void main() {
 
   vec3 p = eye_in;
 
+#ifdef ST_CONE_PASS
   float D = d(p);
   float side = (D < 0.0) ? -1.0 : 1.0;
   float totalD = 0.0;
+  float effSteps = 0.0;
+  float cone_inv = 1.0 / (1.0 + cone_k);
+  for (int steps = 0; steps < max_steps; steps++) {
+    D = side * d(p + totalD * dp);
+    // Account for min_dist hit radius so child rays never start past the
+    // D < min_dist iso-surface on close silhouettes.
+    float clearD = D - min_dist;
+    float stepD = (clearD - totalD * cone_k) * cone_inv;
+    if (clearD <= 0.0 || stepD <= clearD * 0.25) break;
+    effSteps += stepD / max(D, 1.0e-9);
+    totalD += stepD;
+    if (totalD > MAX_DIST) break;
+  }
+  gl_FragColor = vec4(totalD, effSteps, side, 0.0);
+#else
+  float D;
+  float side;
+  float totalD;
+  float coneSteps = 0.0;
+  if (cone_k > 0.0) {
+    vec3 coneData = texture2D(iCone, gl_FragCoord.xy / vec2(xres, yres)).xyz;
+    totalD = coneData.x;
+    coneSteps = coneData.y;
+    side = (coneData.z < 0.0) ? -1.0 : 1.0;
+    D = MAX_DIST;
+  } else {
+    D = d(p);
+    side = (D < 0.0) ? -1.0 : 1.0;
+    totalD = 0.0;
+  }
 
   // Intersect the view ray with the rotated Menger using raymarching.
-  int steps;
-  for (steps = 0; steps < max_steps; steps++) {
-    D = side * d(p + totalD * dp);
+  int steps = 0;
+  if (totalD < MAX_DIST) {
+    for (; steps < max_steps; steps++) {
+      D = side * d(p + totalD * dp);
 
-    if (D < min_dist || totalD > MAX_DIST) break;
+      if (D < min_dist || totalD > MAX_DIST) break;
 
-    totalD += D;
+      totalD += D;
+    }
   }
 
   p += totalD * dp;
@@ -228,7 +261,9 @@ void main() {
   }
 
   // Glow is based on the number of steps.
-  col = mix(col, glowColor, float(steps)/float(max_steps) * glow_strength);
+  col = mix(col, glowColor,
+            min(float(steps) + coneSteps, float(max_steps)) / float(max_steps) * glow_strength);
 
   write_pixel(dir, totalD, col);
+#endif
 }

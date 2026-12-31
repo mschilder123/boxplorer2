@@ -253,7 +253,7 @@ void main() {
   float side = (D < 0.0) ? -1.0 : 1.0;
   float totalD = 0.0;
   float effSteps = 0.0;
-  float cone_r = max(cone_k, min_dist);
+  float cone_r = cone_k + min_dist;
   float cone_inv = 1.0 / (1.0 + cone_r);
   for (int steps = 0; steps < max_steps; steps++) {
     D = side * d(p + totalD * dp);
