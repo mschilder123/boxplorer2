@@ -60,11 +60,12 @@ float AbsScaleRaisedTo1mIters = pow(abs(SCALE), float(1-iters));
 //float Angle = par[3].x;
 float csat = cos(Angle);
 float ssat = sin(Angle);
-float usat = 1-cos(Angle);
-vec3 z0 = normalize(vec3(par[2].x, par[2].y, par[3].y));
+float usat = 1.0 - csat;
+vec3 rotAxis = vec3(par[2].x, par[2].y, par[3].y);
+vec3 z0 = (dot(rotAxis, rotAxis) > 1.0e-12) ? normalize(rotAxis) : vec3(0.0, 0.0, 1.0);
 mat3 RotationMatrix = mat3( z0.x*z0.x*usat + csat,      z0.x*z0.y*usat + z0.z*ssat, z0.x*z0.z*usat - z0.y*ssat,
                             z0.y*z0.x*usat - z0.z*ssat, z0.y*z0.y*usat + csat,      z0.y*z0.z*usat + z0.x*ssat,
-			    z0.z*z0.x*usat + z0.y*ssat, z0.z*z0.y*usat - z0.x*ssat,                                                                      z0.z*z0.z*usat + csat
+			    z0.z*z0.x*usat + z0.y*ssat, z0.z*z0.y*usat - z0.x*ssat, z0.z*z0.z*usat + csat
 		      );
 // Compute the distance from `pos` to the Mandelbox.
 float de_box(vec3 pos) {
@@ -89,23 +90,26 @@ float de_box(vec3 pos) {
 float de_menger(vec3 z0) {
     int i;
     //float scale=3.0;
-    float r=0.;
-    for (i=0;i<iters;i++){
-        vec3 zz0;
-        z0.x=abs(z0.x);z0.y=abs(z0.y);z0.z=abs(z0.z);
-        if( z0.x- z0.y<0.0){zz0.x=z0.y;z0.y=z0.x;z0.x=zz0.x;}
-        if( z0.x- z0.z<0.0){zz0.x=z0.z;z0.z=z0.x;z0.x=zz0.x;}
-        if( z0.y- z0.z<0.0){zz0.y=z0.z;z0.z=z0.y;z0.y=zz0.y;}
-        zz0.x=z0.x-1.0;zz0.y=z0.y-1.0;zz0.z=z0.z-1.0;
-        r=max(zz0.x,max(zz0.y,zz0.z));
-        z0.x=z0.x*scale-CX*(scale-CX);//CX=CY=CZ was 1.0
-        z0.y=z0.y*scale-CY*(scale-CY);
-        z0.z=z0.z*scale;
-        if(z0.z>0.5*(scale-CZ)) z0.z-=(scale-CZ);
+    float r = 0.0;
+    float halfZ = 0.5 * (scale - CZ);
+    for (i = 0; i < iters; i++) {
+        z0 = abs(z0);
+        if (z0.x < z0.y) z0.xy = z0.yx;
+        if (z0.x < z0.z) z0.xz = z0.zx;
+        if (z0.y < z0.z) z0.yz = z0.zy;
+        vec3 q = z0 - vec3(1.0);
+        r = length(max(q, 0.0)) + min(q.x, 0.0);
+        z0.x = z0.x * scale - CX * (scale - CX); // CX=CY=CZ was 1.0
+        z0.y = z0.y * scale - CY * (scale - CY);
+        z0.z = z0.z * scale;
+        if (z0.z > halfZ) z0.z -= (scale - CZ);
+        // Fold z continuously before rotating; without abs() here, the jump
+        // from +halfZ to -halfZ gets mixed into x/y by RotationMatrix, creating
+        // a discontinuous cut plane that causes raymarch overshooting.
+        z0.z = abs(z0.z);
         z0.xyz *= RotationMatrix;
     }
-    float menger= r*pow(scale,1.0-float(i));
-    return max(menger,-menger);  // also known as abs()?
+    return r * pow(abs(scale), 1.0 - float(i)) * DIST_MULTIPLIER;
 }
 
 float de_for_host(vec3 p) { return d(p); }
@@ -134,7 +138,7 @@ float normal_eps = 0.00001;
 
 // Compute the normal at `pos`.
 // `d_pos` is the previously computed distance at `pos` (for forward differences).
-vec3 normal(vec3 pos, float d_pos) {
+vec3 normal(vec3 pos, float d_pos, float side) {
   vec4 Eps = vec4(0, normal_eps, 2.0*normal_eps, 3.0*normal_eps);
   return normalize(vec3(
   // 2-tap forward differences, error = O(eps)
@@ -143,9 +147,9 @@ vec3 normal(vec3 pos, float d_pos) {
 //    -d_pos+d(pos+Eps.xxy)
 
   // 3-tap central differences, error = O(eps^2)
-    -d(pos-Eps.yxx)+d(pos+Eps.yxx),
-    -d(pos-Eps.xyx)+d(pos+Eps.xyx),
-    -d(pos-Eps.xxy)+d(pos+Eps.xxy)
+    -side*d(pos-Eps.yxx)+side*d(pos+Eps.yxx),
+    -side*d(pos-Eps.xyx)+side*d(pos+Eps.xyx),
+    -side*d(pos-Eps.xxy)+side*d(pos+Eps.xxy)
 
   // 4-tap forward differences, error = O(eps^3)
 //    -2.0*d(pos-Eps.yxx)-3.0*d_pos+6.0*d(pos+Eps.yxx)-d(pos+Eps.zxx),
@@ -171,12 +175,12 @@ vec3 blinn_phong(vec3 normal, vec3 view, vec3 light, vec3 diffuseColor) {
 
 
 // Ambient occlusion approximation.
-float ambient_occlusion(vec3 p, vec3 n) {
+float ambient_occlusion(vec3 p, vec3 n, float side) {
   float ao = 1.0, w = ao_strength/ao_eps;
   float dist = 2.0 * ao_eps;
 
   for (int i=0; i<5; i++) {
-    float D = d(p + n*dist);
+    float D = side * d(p + n*dist);
     ao -= (dist-D) * w;
     w *= 0.5;
     dist = dist*2.0 - ao_eps;  // 2,3,5,9,17
@@ -190,29 +194,18 @@ void main() {
 
   vec3 p = eye_in;
 
-  float totalD = 0.0, D = 3.4e38, extraD = 0.0, lastD;
+  float D = d(p);
+  float side = (D < 0.0) ? -1.0 : 1.0;
+  float totalD = 0.0;
 
-  // Intersect the view ray with the Mandelbox using raymarching.
+  // Intersect the view ray with the rotated Menger using raymarching.
   int steps;
-  for (steps=0; steps<max_steps; steps++) {
-    lastD = D;
-    D = d(p + totalD * dp);
+  for (steps = 0; steps < max_steps; steps++) {
+    D = side * d(p + totalD * dp);
 
-    // Overstepping: have we jumped too far? Cancel last step.
-    if (extraD > 0.0 && D < extraD) {
-      totalD -= extraD;
-      extraD = 0.0;
-      D = 3.4e38;
-      steps--;
-      continue;
-    }
-
-    if (D < min_dist || D > MAX_DIST) break;
+    if (D < min_dist || totalD > MAX_DIST) break;
 
     totalD += D;
-
-    // Overstepping is based on the optimal length of the last step.
-//    totalD += extraD = 0.096 * D*(D+extraD)/lastD;
   }
 
   p += totalD * dp;
@@ -221,11 +214,11 @@ void main() {
   vec3 col = backgroundColor;
 
   // We've got a hit or we're not sure.
-  if (D < MAX_DIST) {
-    vec3 n = normal(p, D);
+  if (totalD < MAX_DIST) {
+    vec3 n = normal(p, D, side);
     col = color(p);
     col = blinn_phong(n, -dp, normalize(eye_in+vec3(0,1,0)+dp), col);
-    col = mix(aoColor, col, ambient_occlusion(p, n));
+    col = mix(aoColor, col, ambient_occlusion(p, n, side));
 
     // We've gone through all steps, but we haven't hit anything.
     // Mix in the background color.
