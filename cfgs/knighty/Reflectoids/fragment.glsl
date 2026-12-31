@@ -246,15 +246,48 @@ void main() {
 
   if (!setup_ray(eye, dir, eye_in, dp)) return;
 
-  float noise = noise(gl_FragCoord.xy / vec2(xres, yres));
-
   vec3 p = eye_in; // + dp * min_dist * 0.75;
 
-  float totalD = 0.0, D = d(p);
-  float side = sign(D);
-  D = noise * abs(D); 
-  float MINDIST_MULT=1.0/(1.0+min_dist);
-  D *= MINDIST_MULT;
+#ifdef ST_CONE_PASS
+  float D = d(p);
+  float side = (D < 0.0) ? -1.0 : 1.0;
+  float totalD = 0.0;
+  float effSteps = 0.0;
+  float cone_r = max(cone_k, min_dist);
+  float cone_inv = 1.0 / (1.0 + cone_r);
+  for (int steps = 0; steps < max_steps; steps++) {
+    D = side * d(p + totalD * dp);
+    float stepD = (D - totalD * cone_r) * cone_inv;
+    // Stop once cone margin consumes >75% of D to avoid Zeno-creeping steps
+    // that waste cone iterations and inflate glow step counts.
+    if (stepD <= D * 0.25) break;
+    effSteps += stepD / max(D, 1.0e-9);
+    totalD += stepD;
+    if (totalD > MAX_DIST) break;
+  }
+  gl_FragColor = vec4(totalD, effSteps, side, 0.0);
+#else
+  float noise = noise(gl_FragCoord.xy / vec2(xres, yres));
+
+  float MINDIST_MULT = 1.0 / (1.0 + min_dist);
+  float totalD;
+  float D;
+  float side;
+  float coneSteps = 0.0;
+  if (cone_k > 0.0) {
+    vec3 coneData = texture2D(iCone, gl_FragCoord.xy / vec2(xres, yres)).xyz;
+    totalD = coneData.x;
+    coneSteps = coneData.y;
+    side = (coneData.z < 0.0) ? -1.0 : 1.0;
+    D = (totalD < MAX_DIST)
+            ? (side * d(p + totalD * dp) - totalD * min_dist) * MINDIST_MULT
+            : 0.0;
+  } else {
+    totalD = 0.0;
+    D = d(p);
+    side = sign(D);
+    D = noise * abs(D) * MINDIST_MULT;
+  }
 
 	vec3 finalcol=vec3(0.);
 	float refpart=1.0;
@@ -294,11 +327,13 @@ while(i<int(REFITER) && cont){
 	}
 
   // Glow is based on the number of steps.
-  col = mix(col, glowColor, (float(steps)+noise)/float(max_steps) * glow_strength);
+  float totalSteps = steps + ((i == 0) ? coneSteps : 0.0);
+  col = mix(col, glowColor, min(totalSteps + noise, float(max_steps)) / float(max_steps) * glow_strength);
   finalcol+=refpart*col;
   refpart*=REFACTOR;
   i++;
 }
 
   write_pixel(dir, firstD, finalcol);
+#endif
 }
