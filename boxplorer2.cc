@@ -2397,62 +2397,74 @@ int main(int argc, char **argv) {
 
       CHECK_ERROR;
 
-      // Combine input(s) into final frame.
-      GLuint final_program = render.shaderManager.effects.program();
-      glUseProgram(final_program);
-
       glEnable(GL_TEXTURE_2D);
 
-      // Pass main render as texture 0
-      glActiveTexture(GL_TEXTURE0);
-      glBindTexture(GL_TEXTURE_2D, currentFrame);
+      // Skip the intermediate effects pass when FXAA can read mainTex directly
+      // (no DoF blur, identity tonemap/gamma, no custom zoom/effects shader,
+      // and mainTex already uses GL_LINEAR + GL_CLAMP_TO_EDGE).
+      const bool skipEffects =
+          doingFxaa && !doingDoF && !config.backbuffer && lifeforms.empty() &&
+          effects_zoom.z == 1.0f && config.exposure == 1.0f &&
+          config.maxBright == 1.0f && config.gamma == 1.0f &&
+          render.shaderManager.effects.uniform_location("iZoom") == -1 &&
+          render.shaderManager.effects.uniform_location("my_texture") == -1;
 
-      if (!lifeforms.empty()) {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+      if (!skipEffects) {
+        // Combine input(s) into final frame.
+        GLuint final_program = render.shaderManager.effects.program();
+        glUseProgram(final_program);
+
+        // Pass main render as texture 0
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, currentFrame);
+
+        if (!lifeforms.empty()) {
+          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+          glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        }
+
+        if (doingFxaa) {
+          // Fxaa is next, render to its input.
+          glBindFramebuffer(GL_FRAMEBUFFER, render.fxaaFbo);
+          currentFrame = render.fxaaTex;
+        }
+
+        glUniform1i(glGetUniformLocation(final_program, "iTexture"), 0);
+
+        // Pass current depth as texture 1
+        glActiveTexture(GL_TEXTURE1);
+        glBindTexture(GL_TEXTURE_2D, render.mainDepth[curFbo]);
+        glUniform1i(glGetUniformLocation(final_program, "iDepth"), 1);
+
+        if (doingDoF) {
+          // Pass blur textures as 2 and 3, if we computed them.
+          glActiveTexture(GL_TEXTURE2);
+          glBindTexture(GL_TEXTURE_2D, render.blurTex[0]);
+          glUniform1i(glGetUniformLocation(final_program, "iBlur0"), 2);
+          glActiveTexture(GL_TEXTURE3);
+          glBindTexture(GL_TEXTURE_2D, render.blurTex[1]);
+          glUniform1i(glGetUniformLocation(final_program, "iBlur1"), 3);
+          glUniform1i(glGetUniformLocation(final_program, "enable_dof"), 1);
+        } else {
+          // No dof textures got computed.
+          glUniform3f(glGetUniformLocation(final_program, "iZoom"),
+                      effects_zoom.x, effects_zoom.y, effects_zoom.z);
+          glUniform1i(glGetUniformLocation(final_program, "enable_dof"), 0);
+        }
+
+        // send tonemap params.
+        glUniform1f(glGetUniformLocation(final_program, "exposure"),
+                    config.exposure);
+        glUniform1f(glGetUniformLocation(final_program, "maxBright"),
+                    config.maxBright);
+        glUniform1f(glGetUniformLocation(final_program, "gamma"), config.gamma);
+
+        drawScreen();
+
+        CHECK_ERROR;
+
+        glUseProgram(0);
       }
-
-      if (doingFxaa) {
-        // Fxaa is next, render to its input.
-        glBindFramebuffer(GL_FRAMEBUFFER, render.fxaaFbo);
-        currentFrame = render.fxaaTex;
-      }
-
-      glUniform1i(glGetUniformLocation(final_program, "iTexture"), 0);
-
-      // Pass current depth as texture 1
-      glActiveTexture(GL_TEXTURE1);
-      glBindTexture(GL_TEXTURE_2D, render.mainDepth[curFbo]);
-      glUniform1i(glGetUniformLocation(final_program, "iDepth"), 1);
-
-      if (doingDoF) {
-        // Pass blur textures as 2 and 3, if we computed them.
-        glActiveTexture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, render.blurTex[0]);
-        glUniform1i(glGetUniformLocation(final_program, "iBlur0"), 2);
-        glActiveTexture(GL_TEXTURE3);
-        glBindTexture(GL_TEXTURE_2D, render.blurTex[1]);
-        glUniform1i(glGetUniformLocation(final_program, "iBlur1"), 3);
-        glUniform1i(glGetUniformLocation(final_program, "enable_dof"), 1);
-      } else {
-        // No dof textures got computed.
-        glUniform3f(glGetUniformLocation(final_program, "iZoom"),
-                    effects_zoom.x, effects_zoom.y, effects_zoom.z);
-        glUniform1i(glGetUniformLocation(final_program, "enable_dof"), 0);
-      }
-
-      // send tonemap params.
-      glUniform1f(glGetUniformLocation(final_program, "exposure"),
-                  config.exposure);
-      glUniform1f(glGetUniformLocation(final_program, "maxBright"),
-                  config.maxBright);
-      glUniform1f(glGetUniformLocation(final_program, "gamma"), config.gamma);
-
-      drawScreen();
-
-      CHECK_ERROR;
-
-      glUseProgram(0);
 
       if (doingFxaa) {
         // We have a fxaa shader.
