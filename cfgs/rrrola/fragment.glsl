@@ -85,15 +85,17 @@ void init() {
   absScalem1 = abs(MB_SCALE - 1.0);
   absScalePow1mIters = pow(abs(MB_SCALE), float(1 - iters)); 
   
-  float csat = cos(rotationAngle);
-  float ssat = sin(rotationAngle);
-  float usat = 1.0 - csat;
-  vec3 u = normalize(rotationVector);
-  rotationMatrix = mat3(
-    u.x*u.x*usat + csat,     u.x*u.y*usat - u.z*ssat, u.x*u.z*usat + u.y*ssat,
-    u.y*u.x*usat + u.z*ssat, u.y*u.y*usat + csat,     u.y*u.z*usat - u.x*ssat,
-    u.z*u.x*usat - u.y*ssat, u.z*u.y*usat + u.x*ssat, u.z*u.z*usat + csat
-    );
+  if (rotationAngle != 0.0) {
+    float csat = cos(rotationAngle);
+    float ssat = sin(rotationAngle);
+    float usat = 1.0 - csat;
+    vec3 u = normalize(rotationVector);
+    rotationMatrix = mat3(
+      u.x*u.x*usat + csat,     u.x*u.y*usat - u.z*ssat, u.x*u.z*usat + u.y*ssat,
+      u.y*u.x*usat + u.z*ssat, u.y*u.y*usat + csat,     u.y*u.z*usat - u.x*ssat,
+      u.z*u.x*usat - u.y*ssat, u.z*u.y*usat + u.x*ssat, u.z*u.z*usat + csat
+      );
+  }
 }
 
 #define JL par[0].z // {min=0 max=1 step=1}
@@ -241,39 +243,9 @@ float ambient_occlusion(vec3 p, vec3 n, float DistAtp, float side, float m_dist)
   return clamp(ao, 0.0, 1.0);
 }
 
-float hash( float n ) {
-    return fract(sin(n)*5345.8621276);
-}
-
-float noise( in vec2 x ) {
-    vec2 p = floor(x);
-    vec2 f = fract(x);
-
-    f = f*f*(3.0-2.0*f);
-
-    float n = p.x + p.y*61.0;
-
-    float res = mix(mix( hash(n+  0.0), hash(n+  1.0),f.x),
-                    mix( hash(n+ 57.0), hash(n+ 58.0),f.x),f.y);
-
-    return fract(res);
-}
-
-// from http://lolengine.net/blog/2013/07/27/rgb-to-hsv-in-glsl
-vec3 rgb2hsv(vec3 c) {
-    vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
-    vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
-    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
-
-    float d = q.x - min(q.w, q.y);
-    float e = 1.0e-10;
-    return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
-}
-
-vec3 hsv2rgb(vec3 c) {
-    vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
-    vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
-    return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+// Interleaved Gradient Noise (fast blue-noise-like dithering, no trig).
+float ign(vec2 p) {
+  return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
 void main() {
@@ -284,7 +256,6 @@ void main() {
   init();
 
   float m_zoom = zoom * 0.5 / (xres * detail * detail);
-  float noise = noise(gl_FragCoord.xy * time);
 
   vec3 p = eye_in;
 #ifdef ST_CONE_PASS
@@ -306,6 +277,7 @@ void main() {
   }
   gl_FragColor = vec4(totalD, effSteps, side, 0.0);
 #else
+  float noise = ign(gl_FragCoord.xy + vec2(fract(time) * 100.0));
 
   float D;
   float side;
@@ -381,10 +353,9 @@ void main() {
       col = mix(aoColor, col, ambient_occlusion(p, n, abs(D), side, m_dist));
 
 #if 1
-      // drop off intesity per distance
-      vec3 hsv = rgb2hsv(col);
-      hsv.z /= clamp(pow(1.0 + totalD, 3.0), 1.0, 8.0);
-      col = hsv2rgb(hsv);
+      // drop off intensity per distance (equivalent to dividing HSV value)
+      float d1 = 1.0 + totalD;
+      col /= clamp(d1 * d1 * d1, 1.0, 8.0);
 #endif
 
     } else {
@@ -397,10 +368,9 @@ void main() {
       vec3 light_pos = iLightPos;
 #endif
       // trace back from p to light to determine shadow.
-      vec3 tolight = normalize(light_pos - p);
-      // angle of light cone
-      float angle = acos(clamp(dot(iLightDir, -tolight), 0., 1.));
-      float lightDist = length(light_pos - p);
+      vec3 tolight = light_pos - p;
+      float lightDist = length(tolight);
+      tolight /= max(lightDist, 1.0e-9);
       float shadow = iLightPower;
 #if 0
       // drop off light
@@ -408,7 +378,7 @@ void main() {
       shadow *= clamp(10.0 / ld, 0.2, 1.0);
 #endif
 
-      if (angle < .5) {  // about 60 degree light cone from flashlight
+      if (dot(iLightDir, -tolight) > 0.87758256) {  // cos(0.5) ~= 60 degree light cone from flashlight
         float t = m_dist;
         float ph = 1e20;
         for (int i = 0; i < max_steps; ++i) {
