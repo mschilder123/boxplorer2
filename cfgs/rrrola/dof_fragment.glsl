@@ -18,7 +18,7 @@ vec2 texRez = vec2(1.0/xres, 1.0/yres);
 #define SQRT2 0.70710678118  // sqrt(2) * .5
 
 
-#if 1  // gamma? What gamma
+#if 0  // gamma? What gamma
 #define GAMMA 4.2
 #define P(x) pow((x), vec4(GAMMA,GAMMA,GAMMA,1.0))
 #define S(x) pow((x), vec4(1.0/GAMMA,1.0/GAMMA,1.0/GAMMA,1.0))
