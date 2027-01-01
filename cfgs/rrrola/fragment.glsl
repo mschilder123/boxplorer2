@@ -119,22 +119,23 @@ float de_mandelbox(vec3 pos) {
   vec4 p = vec4(pos,1.0);  // p.w is the distance estimate
   vec4 P0;
   if (julia) P0 = vec4(JuliaVector, JL); else P0 = p;
-if (rotationAngle == 0.)
-  for (int i=0; i<iters; i++) {
-    p = vec4(clamp(p.xyz, -1.0, 1.0) * 2.0 - p.xyz, p.w);
-    float r2 = dot(p.xyz, p.xyz);
-    p *= clamp(max(minRad2/r2, minRad2), 0.0, 1.0);
-    p = p*scale + P0;
-    //if (r2 > 1000.0) break;
-  }
-else
-  for (int i=0; i<iters; i++) {
-    p = vec4(rotationMatrix * p.xyz, p.w);
-    p = vec4(clamp(p.xyz, -1.0, 1.0) * 2.0 - p.xyz, p.w);
-    float r2 = dot(p.xyz, p.xyz);
-    p *= clamp(max(minRad2/r2, minRad2), 0.0, 1.0);
-    p = p*scale + P0;
-    //if (r2 > 1000.0) break;
+  if (rotationAngle == 0.0) {
+    for (int i = 0; i < iters; i++) {
+      p.xyz = clamp(p.xyz, -1.0, 1.0) * 2.0 - p.xyz;
+      float r2 = dot(p.xyz, p.xyz);
+      if (r2 > 1.0e6) break;
+      p *= clamp(minRad2 / r2, minRad2, 1.0);
+      p = p * scale + P0;
+    }
+  } else {
+    for (int i = 0; i < iters; i++) {
+      p.xyz = rotationMatrix * p.xyz;
+      p.xyz = clamp(p.xyz, -1.0, 1.0) * 2.0 - p.xyz;
+      float r2 = dot(p.xyz, p.xyz);
+      if (r2 > 1.0e6) break;
+      p *= clamp(minRad2 / r2, minRad2, 1.0);
+      p = p * scale + P0;
+    }
   }
 #if 1
   return ((length(p.xyz) - absScalem1) / p.w - absScalePow1mIters) * DIST_MULTIPLIER;
@@ -177,22 +178,23 @@ vec3 c_mandelbox(vec3 pos, float D) {
   vec3 P0;
   if (julia) P0 = JuliaVector; else P0 = p;
   float trap = 1.0;
-if (rotationAngle == 0.)
-  for (int i=0; i<color_iters; i++) {
-    p = clamp(p, -1.0, 1.0) * 2.0 - p;
-    float r2 = dot(p, p);
-    p *= clamp(max(minRad2/r2, minRad2), 0.0, 1.0);
-    p = p*scale.xyz + P0;
-    trap = min(trap, r2);
-  }
-else
-  for (int i=0; i<color_iters; i++) {
-    p = vec3(rotationMatrix * p.xyz);
-    p = clamp(p, -1.0, 1.0) * 2.0 - p;
-    float r2 = dot(p, p);
-    p *= clamp(max(minRad2/r2, minRad2), 0.0, 1.0);
-    p = p*scale.xyz + P0;
-    trap = min(trap, r2);
+  if (rotationAngle == 0.0) {
+    for (int i = 0; i < color_iters; i++) {
+      p = clamp(p, -1.0, 1.0) * 2.0 - p;
+      float r2 = dot(p, p);
+      p *= clamp(minRad2 / r2, minRad2, 1.0);
+      p = p * scale.xyz + P0;
+      trap = min(trap, r2);
+    }
+  } else {
+    for (int i = 0; i < color_iters; i++) {
+      p = rotationMatrix * p;
+      p = clamp(p, -1.0, 1.0) * 2.0 - p;
+      float r2 = dot(p, p);
+      p *= clamp(minRad2 / r2, minRad2, 1.0);
+      p = p * scale.xyz + P0;
+      trap = min(trap, r2);
+    }
   }
   // c.x: log final distance (fractional iteration count)
   // c.y: spherical orbit trap at (0,0,0)
@@ -298,12 +300,27 @@ void main() {
     totalD = side * noise * D;   // Randomize first step.
   }
 
-  // Intersect the view ray with the Mandelbox using raymarching.
+  // Intersect the view ray with the Mandelbox using raymarching
+  // (with conservative Keinert over-relaxation).
   float m_dist = m_zoom * totalD * 4.0;
   int steps = 0;
   if (totalD < MAX_DIST) {
+    float omega = 1.25;
+    float prevD = 0.0;
+    float stepLen = 0.0;
     for (; steps < max_steps; steps++) {
       D = side * d(p + totalD * dp);
+      if (omega > 1.0 && stepLen > 0.0 && (D + prevD) < stepLen) {
+        // Over-relaxed step left a gap between safe spheres; roll back to
+        // the previous safe boundary and fall back to standard sphere tracing.
+        totalD -= stepLen - prevD;
+        D = prevD;
+        omega = 1.0;
+        prevD = 0.0;
+        stepLen = 0.0;
+        m_dist = m_zoom * totalD * 4.0;
+        continue;
+      }
 #if 0
       if (D < 0) {
 #if 1
@@ -312,10 +329,17 @@ void main() {
 #endif
       }
 #endif
-      totalD += D;
-      m_dist = m_zoom * totalD * 4.0;
+      float next_m_dist = m_zoom * (totalD + D) * 4.0;
+      if (D < next_m_dist) {
+        totalD += D;
+        m_dist = next_m_dist;
+        break;
+      }
 
-      if (D < m_dist) break;
+      prevD = D;
+      stepLen = D * omega;
+      totalD += stepLen;
+      m_dist = m_zoom * totalD * 4.0;
 
       if (totalD > MAX_DIST) break;
       //m_dist = m_zoom * pow(1.0 + totalD, 2);
