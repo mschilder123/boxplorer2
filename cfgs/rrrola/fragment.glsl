@@ -8,8 +8,10 @@
 #define DECLARE_COLORING(x)
 #define INOUT(a,b) inout a b
 
+#if defined(ST_OCULUS)
 #ifdef d
 #undef d
+#endif
 #define d de_combo
 #endif
 
@@ -74,6 +76,12 @@ vec4 scale;
 float absScalem1;
 float absScalePow1mIters;
 mat3 rotationMatrix;
+#if defined(ST_OCULUS)
+vec3 cylCenter;
+vec3 cylAxis;
+float cylHalfLen;
+float cylRad;
+#endif
 
 void init() {
 #define rotationVector par[3]
@@ -96,6 +104,14 @@ void init() {
       u.z*u.x*usat - u.y*ssat, u.z*u.y*usat + u.x*ssat, u.z*u.z*usat + csat
       );
   }
+#if defined(ST_OCULUS)
+  float s = abs(speed);
+  float dirLen = length(iLightDir);
+  cylAxis = (dirLen > 1.0e-9) ? (iLightDir / dirLen) : vec3(0.0, 0.0, 1.0);
+  cylCenter = iLightPos - (1.05 * s) * iLightDir;
+  cylHalfLen = 0.95 * s * dirLen;
+  cylRad = 1.5 * s;
+#endif
 }
 
 #define JL par[0].z // {min=0 max=1 step=1}
@@ -128,24 +144,14 @@ else
 }
 DECLARE_DE(de_mandelbox)
 
-// arbitrary orientation cylinder
-// p evaluation pos
-// a center of one end
-// b center of other end
-// r radius
-float sdCylinder(vec3 p, vec3 a, vec3 b, float r)
+#if defined(ST_OCULUS)
+// Precomputed-frame capped cylinder SDF for the VR left-hand torch.
+float sdLightCylinder(vec3 p)
 {
-  vec3 pa = p - a;
-  vec3 ba = b - a;
-  float baba = dot(ba,ba);
-  float paba = dot(pa,ba);
-
-  float x = length(pa*baba-ba*paba) - r*baba;
-  float y = abs(paba-baba*0.5)-baba*0.5;
-  float x2 = x*x;
-  float y2 = y*y*baba;
-  float d = (max(x,y)<0.0)?-min(x2,y2):(((x>0.0)?x2:0.0)+((y>0.0)?y2:0.0));
-  return sign(d)*sqrt(abs(d))/baba;
+  vec3 pc = p - cylCenter;
+  float tc = dot(pc, cylAxis);
+  vec2 q = vec2(length(pc - tc * cylAxis) - cylRad, abs(tc) - cylHalfLen);
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0));
 }
 
 float sdSphere( vec3 p, float r )
@@ -155,11 +161,7 @@ float sdSphere( vec3 p, float r )
 
 float de_combo(vec3 pos) {
   float d_mbox = de_mandelbox(pos);
-  float d_light = sdCylinder(
-         pos,
-         iLightPos - 2. * abs(speed)*iLightDir,
-         iLightPos - .1 * abs(speed)*iLightDir,
-         1.5 * abs(speed));
+  float d_light = sdLightCylinder(pos);
 #if 0 // void sphere around center eye, clips nearby stuff.
   float d_near = sdSphere(pos - eye, 20.0 * abs(speed));
   return max(min(d_mbox, d_light), -d_near);
@@ -167,6 +169,7 @@ float de_combo(vec3 pos) {
   return min(d_mbox, d_light);
 #endif
 }
+#endif  // ST_OCULUS
 
 // Compute the color at `pos`.
 vec3 c_mandelbox(vec3 pos, float D) {
